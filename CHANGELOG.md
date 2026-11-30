@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.48.2] - 2026-11-30
+
+Layout fix (CRM-6). No migrations, nothing to set in Dokploy, no new dependencies.
+
+### Changed
+- The **Properties** sidebar on the full task page is wider (384px on wide screens, 320px below 1280px, was 288px), so names, dates, Repeat and Time fit as they do in the task drawer instead of being cut off. It keeps the same Properties rows as the drawer
+
 ## [0.48.1] - 2026-11-19
 
 Layout follow-up to 0.48.0. No migrations, nothing to set in Dokploy, no new dependencies.
