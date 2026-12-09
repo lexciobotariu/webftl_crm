@@ -50,6 +50,7 @@ def task_update_repeat(request, pk):
     task = get_object_or_404(Task.objects.select_related('project', 'recurring'), pk=pk)
     if not can_repeat(request.user, task):
         return HttpResponseForbidden("You can't change how this task repeats")
+    dates_before = (task.start_date, task.due_date)
     try:
         spec = recurring.parse_repeat(request.POST)
         rule = recurring.set_repeat(task, spec, request.user)
@@ -58,18 +59,26 @@ def task_update_repeat(request, pk):
             **repeat_context(task, True), 'repeat_error': error.messages[0],
         })
         return response
+    dates_filled = (task.start_date, task.due_date) != dates_before
     if rule is None:
         message = 'This task no longer repeats.'
     else:
         every = recurring.describe(rule)
         every = every[0].lower() + every[1:]
+        dated = f' This task is due {task.due_date:%-d %b %Y}.' if dates_filled else ''
         if rule.next_date:
-            message = f'Repeats {every}. Next task on {rule.next_date:%-d %b %Y}.'
+            message = f'Repeats {every}.{dated} Next task on {rule.next_date:%-d %b %Y}.'
         else:
-            message = f'Repeats {every}, but no date is left before it ends.'
-    response = render(request, 'tasks/partials/repeat_property.html', repeat_context(task, True))
-    response['HX-Trigger'] = json.dumps({
+            message = f'Repeats {every}, but no date is left before it ends.{dated}'
+    # Repeat filled Start and Due: the drawer shows them again, out of band.
+    response = render(request, 'tasks/partials/repeat_property.html', {
+        **repeat_context(task, True), 'dates_filled': dates_filled,
+    })
+    triggers = {
         'infoToast': {'target': 'body', 'message': message},
         f'taskUpdated-{pk}': {'target': 'body'},
-    })
+    }
+    if dates_filled:
+        triggers.update({'activityUpdated': {'target': 'body'}, 'taskChanged': {'target': 'body'}})
+    response['HX-Trigger'] = json.dumps(triggers)
     return response

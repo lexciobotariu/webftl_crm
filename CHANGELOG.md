@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.49.1] - 2026-12-10
+
+Repeat fills the dates (CRM-8). No migrations, nothing to set in Dokploy, no new dependencies.
+
+### Changed
+- Setting **Repeat** on a task that has no due date (in the task drawer or on New task) now dates it: **Start date** and **Due date** become the series' first date (today when today is one of its dates, otherwise the next one, e.g. 1 Jan for "every month on day 1" set on 10 Dec). The task counts as that date's task, so the first copy comes on the date after it and never twice for the same date. A start date already set earlier is kept; a task that already has a due date keeps its dates as before. Changing Repeat on a task already in a series never moves its dates. The drawer shows the new dates at once and the toast says when the task is due
+- A copy of a task without a due date is due on its own date (Start = Due), instead of having no due date. Copies of a task with a due date keep the same gap between start and due as before
+
 ## [0.49.0] - 2026-12-10
 
 Any MCP agent can connect, not only Claude (CRM-7). One migration (adds `source_name` to task activity and time entries; no data changed). No new dependencies. Nothing required in Dokploy: `MCP_PUBLIC_REGISTRATION` defaults to True.
