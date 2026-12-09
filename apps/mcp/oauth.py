@@ -1,21 +1,35 @@
-"""Signing Claude in: OAuth 2.1 with this app as the authorization server.
+"""Signing agents in: OAuth 2.1 with this app as the authorization server.
 
 django-oauth-toolkit does the protocol (authorization code + PKCE, refresh
 token rotation, hashed tokens, RFC 8414 / 9728 metadata, RFC 7591 dynamic
-client registration). This module holds what is ours: who may register a
-client, the consent page, and checking a bearer token on the MCP endpoint.
+client registration). This module holds what is ours: which redirect
+addresses a client may register, the consent page, and checking a bearer token on the MCP endpoint.
 """
 import json
 import re
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import Exists, OuterRef
+from django.http import JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
-from oauth2_provider.models import get_access_token_model
+from django.utils import timezone
+from oauth2_provider.models import (
+    get_access_token_model,
+    get_application_model,
+    get_grant_model,
+    get_refresh_token_model,
+)
 from oauth2_provider.oauth2_backends import get_oauthlib_core
+from oauth2_provider.settings import oauth2_settings
 from oauth2_provider.views import AuthorizationView
+from oauth2_provider.views.dynamic_client_registration import (
+    DynamicClientRegistrationManagementView,
+    DynamicClientRegistrationView,
+)
 from oauth2_provider.views.metadata import OAuthProtectedResourceMetadataView
 
 # Where claude.ai and the Claude apps send the browser back after "Allow".
@@ -26,56 +40,164 @@ CLAUDE_REDIRECT_URIS = (
 # Claude Code (and other desktop clients) listen on a port of this computer.
 LOOPBACK_HOSTS = ('localhost', '127.0.0.1', '[::1]')
 REGISTRATIONS_PER_HOUR = 20
+# Clients registered but never allowed by anyone: at most this many, each kept for a day.
+MAX_PENDING_CLIENTS = 200
+PENDING_CLIENT_LIFETIME = timedelta(hours=24)
+# Schemes a redirect address may never use, whatever OAUTH2_PROVIDER allows.
+FORBIDDEN_SCHEMES = ('javascript', 'data', 'file', 'vbscript', 'about', 'blob')
 
 MCP_PERMISSION = 'tasks_mcp'
 REQUIRED_SCOPE = 'tasks:read'
 
 
 def can_use_mcp(user):
-    """Whether ``user`` may connect Claude: the preset flag, or an admin."""
+    """Whether ``user`` may connect an agent: the preset flag, or an admin."""
     return user.is_active and user.has_app_permission(MCP_PERMISSION)
 
 
+def _host(parts):
+    host = parts.netloc.rsplit('@', 1)[-1]
+    return re.sub(r':\d+$', '', host).lower()
+
+
+def _is_loopback(parts):
+    return parts.scheme == 'http' and _host(parts) in LOOPBACK_HOSTS and not parts.username
+
+
+def _allow_listed(uri, parts):
+    """Before public registration: Claude's own callbacks, MCP_EXTRA_REDIRECT_URIS, or loopback."""
+    return uri in CLAUDE_REDIRECT_URIS or uri in settings.MCP_EXTRA_REDIRECT_URIS or _is_loopback(parts)
+
+
+def _public(parts):
+    """Any https site, loopback http, or a desktop app's own scheme (cursor://…)."""
+    if parts.scheme in FORBIDDEN_SCHEMES or parts.scheme not in settings.OAUTH2_PROVIDER['ALLOWED_REDIRECT_URI_SCHEMES']:
+        return False
+    if parts.scheme == 'http':
+        return _is_loopback(parts)
+    if parts.scheme == 'https':
+        host = _host(parts)
+        return bool(host) and '*' not in host and not parts.username and not parts.password
+    return not parts.username and not parts.password
+
+
 def redirect_uri_allowed(uri):
-    """Claude's own callbacks, a loopback address (Claude Code), or one listed in MCP_EXTRA_REDIRECT_URIS."""
-    if uri in CLAUDE_REDIRECT_URIS or uri in settings.MCP_EXTRA_REDIRECT_URIS:
-        return True
+    """Whether a client may register ``uri`` as where the browser goes back after Allow.
+
+    With MCP_PUBLIC_REGISTRATION (the default) any agent may: an https address,
+    a loopback http one, or a desktop app's scheme listed in MCP_REDIRECT_SCHEMES.
+    Never a fragment, credentials in the address, or javascript:/data:/file:.
+    """
+    if not isinstance(uri, str) or not uri or any(c.isspace() for c in uri):
+        return False
     try:
         parts = urlsplit(uri)
         parts.port  # noqa: B018 - raises ValueError for a port that is not a number
     except ValueError:
         return False
-    host = parts.netloc.rsplit('@', 1)[-1]
-    host = re.sub(r':\d+$', '', host)
-    return parts.scheme == 'http' and host in LOOPBACK_HOSTS and not parts.username
+    parts = parts._replace(scheme=parts.scheme.lower())
+    if uri in settings.MCP_EXTRA_REDIRECT_URIS:
+        return True
+    if '#' in uri or not parts.scheme:
+        return False
+    if settings.MCP_PUBLIC_REGISTRATION:
+        return _public(parts)
+    return _allow_listed(uri, parts)
 
 
-class AllowListedRedirectsDCRPermission:
-    """Anyone may register a client, but only one that sends people back to Claude.
+def _registration_error(error, description, status=400):
+    response = JsonResponse({'error': error, 'error_description': description}, status=status)
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+def _redirect_uris_error(request):
+    """An RFC 7591 error for a registration whose redirect_uris we refuse, or None."""
+    try:
+        data = json.loads(request.body)
+    except (TypeError, ValueError):
+        return None  # django-oauth-toolkit answers "invalid_client_metadata"
+    uris = data.get('redirect_uris') if isinstance(data, dict) else None
+    if not isinstance(uris, list) or not uris:
+        return _registration_error('invalid_redirect_uri', 'At least one redirect_uri is required.')
+    refused = [uri for uri in uris if not redirect_uri_allowed(uri)]
+    if refused:
+        if settings.MCP_PUBLIC_REGISTRATION:
+            rule = 'Use https, http on localhost, or a desktop app scheme this server accepts; no fragments.'
+        else:
+            rule = 'This server only accepts Claude, loopback and MCP_EXTRA_REDIRECT_URIS addresses.'
+        return _registration_error('invalid_redirect_uri', f'Not accepted: {", ".join(map(str, refused))}. {rule}')
+    return None
+
+
+def pending_clients():
+    """Self-registered clients nobody has allowed: no person's token, refresh token or code."""
+    Application = get_application_model()
+    return Application.objects.filter(
+        registration_source=Application.RegistrationSource.DCR,
+    ).exclude(
+        Exists(get_access_token_model().objects.filter(application=OuterRef('pk'), user__isnull=False)),
+    ).exclude(
+        Exists(get_refresh_token_model().objects.filter(application=OuterRef('pk'))),
+    ).exclude(
+        Exists(get_grant_model().objects.filter(application=OuterRef('pk'))),
+    )
+
+
+def delete_stale_clients():
+    """Remove self-registered clients nobody allowed within a day; returns how many."""
+    cutoff = timezone.now() - PENDING_CLIENT_LIFETIME
+    stale = list(pending_clients().filter(created__lt=cutoff).values_list('pk', flat=True))
+    if not stale:
+        return 0
+    get_application_model().objects.filter(pk__in=stale).delete()
+    return len(stale)
+
+
+def _over_registration_limit(request):
+    key = f'mcp-dcr:{request.META.get("REMOTE_ADDR", "")}'
+    cache.add(key, 0, timeout=3600)
+    try:
+        count = cache.incr(key)
+    except ValueError:
+        count = 1
+    return count > REGISTRATIONS_PER_HOUR
+
+
+class RegistrationView(DynamicClientRegistrationView):
+    """RFC 7591 registration, open to any agent (see redirect_uri_allowed).
 
     Registering grants nothing: the person still signs in (with two-factor),
-    must have the permission, and has to press Allow. Limiting the redirect
-    addresses means a client registered by someone else can never receive a
-    code. Registrations are rate limited per IP address.
+    must have the permission, and has to press Allow. Refusals say why
+    (invalid_redirect_uri, 429) instead of django-oauth-toolkit's generic 401.
     """
 
-    def has_permission(self, request):
-        try:
-            data = json.loads(request.body)
-        except (TypeError, ValueError):
-            return True  # the view answers "invalid_client_metadata"
-        uris = data.get('redirect_uris') if isinstance(data, dict) else None
-        if not isinstance(uris, list) or not uris:
-            return False
-        if not all(isinstance(uri, str) and redirect_uri_allowed(uri) for uri in uris):
-            return False
-        key = f'mcp-dcr:{request.META.get("REMOTE_ADDR", "")}'
-        cache.add(key, 0, timeout=3600)
-        try:
-            count = cache.incr(key)
-        except ValueError:
-            count = 1
-        return count <= REGISTRATIONS_PER_HOUR
+    def post(self, request, *args, **kwargs):
+        if not oauth2_settings.DCR_ENABLED:
+            return super().post(request, *args, **kwargs)
+        error = _redirect_uris_error(request)
+        if error is not None:
+            return error
+        if _over_registration_limit(request):
+            response = _registration_error('too_many_requests', 'Too many registrations from this address, try again in an hour.', 429)
+            response['Retry-After'] = '3600'
+            return response
+        delete_stale_clients()
+        if pending_clients().count() >= MAX_PENDING_CLIENTS:
+            response = _registration_error('too_many_requests', 'Too many clients waiting to be allowed, try again later.', 429)
+            response['Retry-After'] = '3600'
+            return response
+        return super().post(request, *args, **kwargs)
+
+
+class RegistrationManagementView(DynamicClientRegistrationManagementView):
+    """RFC 7592 updates go through the same redirect address rules as registering."""
+
+    def put(self, request, *args, **kwargs):
+        error = _redirect_uris_error(request)
+        if error is not None:
+            return error
+        return super().put(request, *args, **kwargs)
 
 
 def mcp_url(request):

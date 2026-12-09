@@ -34,8 +34,12 @@ services:
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       REQUIRE_ADMIN_2FA: ${REQUIRE_ADMIN_2FA:-True}
-      # Callback addresses of MCP clients other than Claude, comma-separated (optional).
+      # Any MCP agent may register itself (True); False = only Claude, loopback and MCP_EXTRA_REDIRECT_URIS.
+      MCP_PUBLIC_REGISTRATION: ${MCP_PUBLIC_REGISTRATION:-True}
+      # Callback addresses always accepted, comma-separated (optional; needed only when the above is False).
       MCP_EXTRA_REDIRECT_URIS: ${MCP_EXTRA_REDIRECT_URIS:-}
+      # Desktop app schemes accepted as callbacks besides http(s), comma-separated.
+      MCP_REDIRECT_SCHEMES: ${MCP_REDIRECT_SCHEMES:-cursor,vscode,vscode-insiders,windsurf}
       # Optional: live task updates through Redis instead of Postgres LISTEN/NOTIFY.
       REDIS_URL: ${REDIS_URL:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}

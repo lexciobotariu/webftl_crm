@@ -75,6 +75,12 @@ def _over_limit(token):
         return False
 
 
+def _app_name(token):
+    """What task activity shows after "via": the connected app's own name."""
+    application = token.application
+    return (application.name if application else '') or 'Agent'
+
+
 def _touch(token):
     if timezone.now() - token.updated > LAST_USED_EVERY:
         type(token).objects.filter(pk=token.pk).update(updated=timezone.now())
@@ -131,7 +137,7 @@ def _mcp_answer(request):
 
     _touch(token)
     request.user = user
-    with acting_via(CLAUDE):
+    with acting_via(CLAUDE, _app_name(token)):
         answer = protocol.handle(message, request, user, token.scope.split())
     if answer is None:
         return HttpResponse(status=202)

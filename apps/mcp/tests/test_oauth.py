@@ -18,6 +18,12 @@ from .conftest import McpClient, make_application, make_token
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    from django.core.cache import cache
+    cache.clear()
+
 CLAUDE_CALLBACK = 'https://claude.ai/api/mcp/auth_callback'
 
 
@@ -41,26 +47,56 @@ class TestDiscovery:
 
 
 class TestRedirectAllowList:
+    """With MCP_PUBLIC_REGISTRATION (the default) any agent may register a safe address."""
+
     @pytest.mark.parametrize('uri', [
         CLAUDE_CALLBACK,
         'https://claude.com/api/mcp/auth_callback',
         'http://localhost:33418/callback',
         'http://127.0.0.1:5000/cb',
         'http://localhost/callback',
+        'https://grok.com/oauth/callback',
+        'https://agent.example/cb?state=1',
+        'cursor://anysphere.cursor-mcp/oauth/callback',
+        'VSCODE://vscode.github-authentication/did-authenticate',
     ])
     def test_allowed(self, uri):
         assert redirect_uri_allowed(uri)
 
     @pytest.mark.parametrize('uri', [
-        'https://evil.example/callback',
-        'https://claude.ai.evil.example/api/mcp/auth_callback',
-        'https://localhost:3000/callback',
+        'http://evil.example/callback',
+        'https://evil.example/cb#fragment',
+        'https://user:pass@evil.example/cb',
+        'https://*.evil.example/cb',
+        'https:///no-host',
         'http://localhost.evil.example/cb',
         'http://user@localhost:80@evil.example/cb',
         'http://localhost:abc/cb',
         'javascript:alert(1)',
+        'data:text/html,hi',
+        'file:///etc/passwd',
+        'myapp://callback',
+        'https://evil.example/cb https://other.example/cb',
+        '',
+        None,
     ])
     def test_refused(self, uri):
+        assert not redirect_uri_allowed(uri)
+
+    @pytest.mark.parametrize('uri', [
+        CLAUDE_CALLBACK, 'http://localhost:33418/callback', 'https://listed.example/cb',
+    ])
+    def test_allow_list_only_when_public_registration_is_off(self, settings, uri):
+        settings.MCP_PUBLIC_REGISTRATION = False
+        settings.MCP_EXTRA_REDIRECT_URIS = ['https://listed.example/cb']
+        assert redirect_uri_allowed(uri)
+
+    @pytest.mark.parametrize('uri', [
+        'https://grok.com/oauth/callback', 'cursor://anysphere.cursor-mcp/oauth/callback',
+        'https://claude.ai.evil.example/api/mcp/auth_callback', 'https://localhost:3000/callback',
+    ])
+    def test_others_refused_when_public_registration_is_off(self, settings, uri):
+        settings.MCP_PUBLIC_REGISTRATION = False
         assert not redirect_uri_allowed(uri)
 
 
@@ -80,11 +116,29 @@ class TestRegistration:
         app = get_application_model().objects.get(client_id=data['client_id'])
         assert app.client_type == 'public' and app.name == 'Claude'
 
-    def test_other_redirects_cannot(self, client):
-        assert register(client, ['https://evil.example/cb']).status_code == 401
-        assert register(client, [CLAUDE_CALLBACK, 'https://evil.example/cb']).status_code == 401
-        assert register(client, []).status_code in (400, 401)
+    def test_any_agent_can_register(self, client):
+        response = register(client, ['https://grok.com/oauth/callback'], client_name='Grok Bot')
+        assert response.status_code == 201, response.content
+        app = get_application_model().objects.get(client_id=response.json()['client_id'])
+        assert app.name == 'Grok Bot' and app.redirect_uris == 'https://grok.com/oauth/callback'
+
+    def test_desktop_scheme_can_register(self, client):
+        response = register(client, ['cursor://anysphere.cursor-mcp/oauth/callback'], client_name='Cursor')
+        assert response.status_code == 201, response.content
+
+    def test_unsafe_redirects_get_invalid_redirect_uri(self, client):
+        for uris in (['http://evil.example/cb'], [CLAUDE_CALLBACK, 'javascript:alert(1)'],
+                     ['https://evil.example/cb#x'], []):
+            response = register(client, uris)
+            assert response.status_code == 400, uris
+            assert response.json()['error'] == 'invalid_redirect_uri'
         assert not get_application_model().objects.exists()
+
+    def test_allow_list_mode_refuses_others(self, client, settings):
+        settings.MCP_PUBLIC_REGISTRATION = False
+        response = register(client, ['https://grok.com/oauth/callback'])
+        assert response.status_code == 400 and response.json()['error'] == 'invalid_redirect_uri'
+        assert register(client, [CLAUDE_CALLBACK]).status_code == 201
 
     def test_registrations_are_rate_limited(self, client, monkeypatch):
         from django.core.cache import cache
@@ -95,7 +149,58 @@ class TestRegistration:
         monkeypatch.setattr(oauth, 'REGISTRATIONS_PER_HOUR', 2)
         assert register(client, [CLAUDE_CALLBACK]).status_code == 201
         assert register(client, [CLAUDE_CALLBACK]).status_code == 201
-        assert register(client, [CLAUDE_CALLBACK]).status_code == 401
+        response = register(client, [CLAUDE_CALLBACK])
+        assert response.status_code == 429 and response['Retry-After'] == '3600'
+
+    def test_pending_clients_are_capped(self, client, monkeypatch):
+        from apps.mcp import oauth
+
+        monkeypatch.setattr(oauth, 'MAX_PENDING_CLIENTS', 2)
+        make_application(name='one')
+        make_application(name='two')
+        assert register(client, [CLAUDE_CALLBACK]).status_code == 429
+        # A client someone allowed no longer counts as pending.
+        make_token(UserFactory(), application=get_application_model().objects.get(name='one'))
+        assert register(client, [CLAUDE_CALLBACK]).status_code == 201
+
+    def test_update_follows_the_same_rules(self, client):
+        data = register(client, ['https://grok.com/oauth/callback'], client_name='Grok Bot').json()
+        auth = {'HTTP_AUTHORIZATION': f'Bearer {data["registration_access_token"]}'}
+        url = f'/oauth/register/{data["client_id"]}/'
+        body = {'client_name': 'Grok Bot', 'redirect_uris': ['javascript:alert(1)'],
+                'grant_types': ['authorization_code', 'refresh_token'], 'response_types': ['code'],
+                'token_endpoint_auth_method': 'none'}
+        response = client.put(url, data=body, content_type='application/json', **auth)
+        assert response.status_code == 400 and response.json()['error'] == 'invalid_redirect_uri'
+        body['redirect_uris'] = ['https://grok.com/oauth/callback2']
+        assert client.put(url, data=body, content_type='application/json', **auth).status_code == 200
+
+
+class TestCleanup:
+    def _age(self, app, hours):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        type(app).objects.filter(pk=app.pk).update(created=timezone.now() - timedelta(hours=hours))
+
+    def test_unused_clients_are_deleted_after_a_day(self, client):
+        from django.core.management import call_command
+
+        Application = get_application_model()
+        stale, fresh, used, manual = (make_application(name=n) for n in ('stale', 'fresh', 'used', 'manual'))
+        Application.objects.filter(pk=manual.pk).update(registration_source=Application.RegistrationSource.MANUAL)
+        make_token(UserFactory(), application=used)
+        for app in (stale, used, manual):
+            self._age(app, 25)
+        self._age(fresh, 2)
+        call_command('cleanup_mcp_clients')
+        assert set(Application.objects.values_list('name', flat=True)) == {'fresh', 'used', 'manual'}
+
+    def test_registering_also_cleans_up(self, client):
+        stale = make_application(name='stale')
+        self._age(stale, 25)
+        assert register(client, [CLAUDE_CALLBACK]).status_code == 201
+        assert not get_application_model().objects.filter(name='stale').exists()
 
 
 def pkce():
