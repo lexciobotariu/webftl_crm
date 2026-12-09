@@ -10,7 +10,7 @@ from apps.projects.models import Project
 from apps.tasks.factories import LabelFactory, SubtaskFactory, TaskFactory, TimeEntryFactory
 from apps.tasks.models import Task, TaskActivity, TimeEntry
 
-from .conftest import McpClient, make_token
+from .conftest import McpClient, make_application, make_token
 
 pytestmark = pytest.mark.django_db
 
@@ -148,6 +148,27 @@ class TestWriting:
         assert ok(mcp.call('complete_subtask', task=task.identifier, subtask_id=subtask['id']))['subtask']['done'] is True
         assert task.subtasks.get().completed is True
         assert TaskActivity.objects.filter(task=task, activity_type='comment', user=member, content='On it').exists()
+
+    def test_changes_show_which_agent_made_them(self, client, project, member):
+        task = TaskFactory(project=project)
+        grok = McpClient(client, make_token(member, application=make_application(name='Grok Bot')))
+        ok(grok.call('add_comment', task=task.identifier, text='Done'))
+        ok(grok.call('log_time', task=task.identifier, duration='30m'))
+        comment = TaskActivity.objects.get(task=task, activity_type='comment')
+        assert (comment.source, comment.source_name) == ('claude', 'Grok Bot')
+        assert TimeEntry.objects.get(task=task).source_name == 'Grok Bot'
+
+    def test_activity_rows_render_the_agent_name(self, project, member):
+        from django.template.loader import render_to_string
+
+        from apps.tasks.sources import CLAUDE, acting_via
+        task = TaskFactory(project=project)
+        with acting_via(CLAUDE, 'Grok Bot'):
+            activity = TaskActivity.objects.create(task=task, user=member, activity_type='comment', content='Hi')
+        old = TaskActivity.objects.create(task=task, user=member, activity_type='comment', content='Old', source=CLAUDE)
+        assert 'via Grok Bot' in render_to_string('tasks/partials/activity_item.html', {'activity': activity, 'user': member})
+        assert 'via Claude' in render_to_string('tasks/partials/activity_item.html', {'activity': old, 'user': member})
+        assert TaskActivity.objects.create(task=task, user=member, activity_type='comment', content='App').source_name == ''
 
     def test_reader_without_edit_cannot_write(self, client, mcp_preset):
         mcp_preset.tasks_edit_own = False

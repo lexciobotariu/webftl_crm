@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.49.0] - 2026-12-10
+
+Any MCP agent can connect, not only Claude (CRM-7). One migration (adds `source_name` to task activity and time entries; no data changed). No new dependencies. Nothing required in Dokploy: `MCP_PUBLIC_REGISTRATION` defaults to True.
+
+### Added
+- **Open client registration for agents.** Grok, Cursor and other MCP clients register themselves (RFC 7591) and connect at `/mcp` like Claude. Accepted callback addresses: any https site, http on localhost, and desktop app schemes from `MCP_REDIRECT_SCHEMES` (default `cursor,vscode,vscode-insiders,windsurf`). Never `javascript:`, `data:`, `file:`, plain http outside localhost, wildcards, fragments or credentials in the address. Registering grants nothing: the person still signs in with two-factor, needs **Use from Claude** in their preset, and presses Allow
+- **"via Grok Bot"** in task activity and the work log: each change made through MCP shows the connected app's own name. Older rows keep showing "via Claude"
+- `MCP_PUBLIC_REGISTRATION=False` in Dokploy goes back to the previous rule (only Claude, loopback and `MCP_EXTRA_REDIRECT_URIS`)
+- `manage.py cleanup_mcp_clients`
+
+### Changed
+- A refused registration now answers 400 `invalid_redirect_uri` (or 429 when over a limit) with the reason, instead of the generic 401 "Authentication required to register a client"
+- Limits: 20 registrations an hour per IP (as before), and at most 200 registered clients nobody has allowed. Those are deleted after a day, on the next registration (or with the command above)
+- Changing a client's registration (RFC 7592) follows the same address rules
+- The Allow page says changes show "via" the connecting app's name
+
 ## [0.48.2] - 2026-11-30
 
 Layout fix (CRM-6). No migrations, nothing to set in Dokploy, no new dependencies.

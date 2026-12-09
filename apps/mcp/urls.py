@@ -4,7 +4,7 @@ from django.urls import include, path
 from oauth2_provider import views as oauth_views
 
 from . import views
-from .oauth import ConsentView, ResourceMetadataView
+from .oauth import ConsentView, RegistrationManagementView, RegistrationView, ResourceMetadataView
 
 # django-oauth-toolkit reverses its own views in this namespace (metadata, DCR responses).
 oauth_patterns = ([
@@ -13,8 +13,8 @@ oauth_patterns = ([
     path('oauth/authorize/', ConsentView.as_view(), name='authorize'),
     path('oauth/token/', oauth_views.TokenView.as_view(), name='token'),
     path('oauth/revoke_token/', oauth_views.RevokeTokenView.as_view(), name='revoke-token'),
-    path('oauth/register/', oauth_views.DynamicClientRegistrationView.as_view(), name='dcr-register'),
-    path('oauth/register/<str:client_id>/', oauth_views.DynamicClientRegistrationManagementView.as_view(),
+    path('oauth/register/', RegistrationView.as_view(), name='dcr-register'),
+    path('oauth/register/<str:client_id>/', RegistrationManagementView.as_view(),
          name='dcr-register-management'),
 ], 'oauth2_provider')
 

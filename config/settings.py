@@ -215,7 +215,8 @@ REQUIRE_ADMIN_2FA = env_value('REQUIRE_ADMIN_2FA', 'True') != 'False'
 
 # Claude (MCP): this app is the OAuth server Claude signs in to (apps/mcp).
 # Tokens are short, stored hashed, and bound to the /mcp endpoint; clients
-# register themselves (RFC 7591) but only with Claude's own redirect addresses.
+# register themselves (RFC 7591): any agent with MCP_PUBLIC_REGISTRATION (the
+# default), otherwise only with Claude's own or MCP_EXTRA_REDIRECT_URIS addresses.
 OAUTH2_PROVIDER = {
     'SCOPES': {
         'tasks:read': 'See projects, tasks, labels and people on your projects',
@@ -240,10 +241,18 @@ OAUTH2_PROVIDER = {
     'OAUTH2_GRANT_TYPES_SUPPORTED': ['authorization_code', 'refresh_token'],
     'OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED': ['none', 'client_secret_post', 'client_secret_basic'],
     'DCR_ENABLED': True,
-    'DCR_REGISTRATION_PERMISSION_CLASSES': ('apps.mcp.oauth.AllowListedRedirectsDCRPermission',),
+    # apps.mcp.oauth.RegistrationView checks redirect addresses and rate limits first.
+    'DCR_REGISTRATION_PERMISSION_CLASSES': ('oauth2_provider.dcr.AllowAllDCRPermission',),
     'DCR_REGISTRATION_TOKEN_EXPIRE_SECONDS': 60 * 60 * 24 * 30,
     'OAUTH2_PROTECTED_RESOURCE_NAME': 'WebFTL CRM',
+    # Desktop agents that return to their own scheme (cursor://…) besides http(s).
+    'ALLOWED_REDIRECT_URI_SCHEMES': ['http', 'https'] + [
+        s.strip().lower() for s in env_value('MCP_REDIRECT_SCHEMES', 'cursor,vscode,vscode-insiders,windsurf').split(',')
+        if s.strip()
+    ],
 }
+# Any MCP client may register itself (True), or only Claude, loopback and MCP_EXTRA_REDIRECT_URIS (False).
+MCP_PUBLIC_REGISTRATION = env_value('MCP_PUBLIC_REGISTRATION', 'True') != 'False'
 # Other MCP clients' callback addresses, comma-separated (Claude's are built in).
 MCP_EXTRA_REDIRECT_URIS = [u.strip() for u in env_value('MCP_EXTRA_REDIRECT_URIS').split(',') if u.strip()]
 

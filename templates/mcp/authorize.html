@@ -16,7 +16,7 @@
             <div class="p-5 space-y-4">
                 <p class="text-sm text-zinc-300">
                     It will act as <span class="text-zinc-100">{{ user.name }}</span>, with your permissions: it sees and changes only what you can.
-                    Everything it does shows in task activity as <span class="text-zinc-100">via Claude</span>.
+                    Everything it does shows in task activity as <span class="text-zinc-100">via {{ application.name|default:"this app" }}</span>.
                 </p>
                 <fieldset class="space-y-2">
                     <legend class="text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">It may</legend>
