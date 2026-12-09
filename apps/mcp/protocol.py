@@ -27,7 +27,7 @@ INSTRUCTIONS = (
     'number). Call get_project for a project\'s statuses, labels and people before creating or '
     'moving tasks. start_work / finish_work take a task from start to done with the timer.\n\n'
     'You act as the signed-in person: everything you write is shown under their name, marked '
-    '"via Claude", and read by their colleagues. So:\n'
+    '"via" the app you connect from, and read by their colleagues. So:\n'
     '- Write tasks, descriptions and comments in the first person, as that person would. Never '
     'mention them in the third person or retell your conversation with them ("X asked", '
     '"after X\'s OK", "as the user requested").\n'

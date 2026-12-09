@@ -201,10 +201,16 @@ nothing about invoices or salaries.
 - **How it is secured:** OAuth 2.1 with this app as the authorization server
   (django-oauth-toolkit): authorization code with PKCE, access tokens valid
   one hour and refresh tokens rotated on use, both stored hashed, bound to
-  the `/mcp` address. Clients register themselves, but only with Claude's
-  callback addresses or a loopback address (Claude Code); others can be added
-  with `MCP_EXTRA_REDIRECT_URIS`. Each call runs with that person's own
-  permissions; changes show as "via Claude" in task activity.
+  the `/mcp` address. Any MCP agent (Claude, Grok, Cursor…) registers itself
+  (RFC 7591) with an https callback, a loopback one, or a desktop scheme from
+  `MCP_REDIRECT_SCHEMES`; never `javascript:`/`data:`/`file:`, plain http
+  outside localhost, or a fragment. Registering grants nothing until a person
+  signs in and presses Allow. Limits: 20 registrations an hour per IP, at most
+  200 clients nobody has allowed; those are deleted after a day (on the next
+  registration, or `manage.py cleanup_mcp_clients`). `MCP_PUBLIC_REGISTRATION=False`
+  goes back to only Claude, loopback and `MCP_EXTRA_REDIRECT_URIS`. Each call
+  runs with that person's own permissions; changes show as "via <app name>"
+  (for example "via Claude") in task activity.
 - **Disconnecting:** Security → Connected apps → Disconnect. Deactivating a
   person stops their connections at once.
 

@@ -5,13 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.48.3] - 2026-12-09
+## [0.49.1] - 2026-12-10
 
-Repeat fills the dates. No migrations, nothing to set in Dokploy, no new dependencies.
+Repeat fills the dates (CRM-8). No migrations, nothing to set in Dokploy, no new dependencies.
 
 ### Changed
-- Setting **Repeat** on a task that has no due date (in the task drawer or on New task) now dates it: **Start date** and **Due date** become the series' first date (today when today is one of its dates, otherwise the next one, e.g. 1 Jan for "every month on day 1" set on 9 Dec). The task counts as that date's task, so the first copy comes on the date after it and never twice for the same date. A start date already set earlier is kept; a task that already has a due date keeps its dates as before. Changing Repeat on a task already in a series never moves its dates. The drawer shows the new dates at once and the toast says when the task is due
+- Setting **Repeat** on a task that has no due date (in the task drawer or on New task) now dates it: **Start date** and **Due date** become the series' first date (today when today is one of its dates, otherwise the next one, e.g. 1 Jan for "every month on day 1" set on 10 Dec). The task counts as that date's task, so the first copy comes on the date after it and never twice for the same date. A start date already set earlier is kept; a task that already has a due date keeps its dates as before. Changing Repeat on a task already in a series never moves its dates. The drawer shows the new dates at once and the toast says when the task is due
 - A copy of a task without a due date is due on its own date (Start = Due), instead of having no due date. Copies of a task with a due date keep the same gap between start and due as before
+
+## [0.49.0] - 2026-12-10
+
+Any MCP agent can connect, not only Claude (CRM-7). One migration (adds `source_name` to task activity and time entries; no data changed). No new dependencies. Nothing required in Dokploy: `MCP_PUBLIC_REGISTRATION` defaults to True.
+
+### Added
+- **Open client registration for agents.** Grok, Cursor and other MCP clients register themselves (RFC 7591) and connect at `/mcp` like Claude. Accepted callback addresses: any https site, http on localhost, and desktop app schemes from `MCP_REDIRECT_SCHEMES` (default `cursor,vscode,vscode-insiders,windsurf`). Never `javascript:`, `data:`, `file:`, plain http outside localhost, wildcards, fragments or credentials in the address. Registering grants nothing: the person still signs in with two-factor, needs **Use from Claude** in their preset, and presses Allow
+- **"via Grok Bot"** in task activity and the work log: each change made through MCP shows the connected app's own name. Older rows keep showing "via Claude"
+- `MCP_PUBLIC_REGISTRATION=False` in Dokploy goes back to the previous rule (only Claude, loopback and `MCP_EXTRA_REDIRECT_URIS`)
+- `manage.py cleanup_mcp_clients`
+
+### Changed
+- A refused registration now answers 400 `invalid_redirect_uri` (or 429 when over a limit) with the reason, instead of the generic 401 "Authentication required to register a client"
+- Limits: 20 registrations an hour per IP (as before), and at most 200 registered clients nobody has allowed. Those are deleted after a day, on the next registration (or with the command above)
+- Changing a client's registration (RFC 7592) follows the same address rules
+- The Allow page says changes show "via" the connecting app's name
 
 ## [0.48.2] - 2026-11-30
 

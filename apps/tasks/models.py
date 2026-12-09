@@ -689,8 +689,10 @@ class TaskActivity(models.Model):
     content = models.TextField(blank=True)
     old_value = models.CharField(max_length=255, blank=True)
     new_value = models.CharField(max_length=255, blank=True)
-    # "claude" when the change came through the MCP endpoint ("via Claude").
+    # "claude" when the change came through the MCP endpoint, by any agent.
     source = models.CharField(max_length=20, blank=True, choices=sources.CHOICES, default=sources.current)
+    # The connected app's name ("Claude", "Grok Bot") shown as "via …"; empty before 0.49.0.
+    source_name = models.CharField(max_length=sources.NAME_MAX_LENGTH, blank=True, default=sources.current_name)
     created_at = models.DateTimeField(auto_now_add=True)
     # Set when the author (or an admin) changes a comment's text.
     edited_at = models.DateTimeField(null=True, blank=True)
@@ -734,8 +736,9 @@ class TimeEntry(models.Model):
     # When the entry was logged, which is where it sits in the activity timeline;
     # ``started_at`` is the day the work was done on.
     created_at = models.DateTimeField(default=timezone.now)
-    # "claude" when started or logged through the MCP endpoint.
+    # "claude" when started or logged through the MCP endpoint, by any agent.
     source = models.CharField(max_length=20, blank=True, choices=sources.CHOICES, default=sources.current)
+    source_name = models.CharField(max_length=sources.NAME_MAX_LENGTH, blank=True, default=sources.current_name)
 
     class Meta:
         ordering = ['-started_at']
