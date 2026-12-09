@@ -5,3 +5,7 @@ every change, and the answer is this partial again.{% endcomment %}
     {% include "tasks/partials/_repeat_fields.html" with repeat_rule=repeat_rule can_change=can_repeat autosave=True %}
 </form>
 <script>if (typeof lucide !== 'undefined') { lucide.createIcons(); }</script>
+{% if dates_filled %}
+<div class="flex-1" id="start-date-value-{{ task.pk }}" hx-swap-oob="true">{% include "tasks/partials/start_date_picker.html" with can_edit=True %}</div>
+<div class="flex-1" id="due-date-value-{{ task.pk }}" hx-swap-oob="true">{% include "tasks/partials/due_date_picker.html" with can_edit=True %}</div>
+{% endif %}

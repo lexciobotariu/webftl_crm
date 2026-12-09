@@ -7,7 +7,8 @@ date. The daily job (the ``create_recurring_invoices`` command) calls
 latest task for the latest date that has come, even when the previous task is
 still open. A copy is a normal task: same title, description, assignee,
 priority, estimate, billing, labels and sub-tasks (unticked), in the first
-column, with its due date as far from its start as on the task it copies.
+column, with its due date as far from its start as on the task it copies
+(due on its start day when that task has no due date).
 Dates that went by without a task (the job did not run, the project was not
 Active) are skipped, not created late. Repeat set to Never on any task of the
 series ends it; the tasks already made stay.
@@ -167,8 +168,12 @@ def parse_repeat(data):
 def set_repeat(task, spec, user=None, today=None):
     """Make ``task`` repeat as ``spec`` (from ``parse_repeat``), change its series, or end it (None).
 
-    A task that does not repeat yet starts a series from today: it counts as
-    the current period's task, and the first copy comes on the next date.
+    A task that does not repeat yet starts a series from today. When it has
+    no due date, it becomes the task of the series' first date (today or the
+    next one): Start and Due are set to that date (a Start already set earlier
+    is kept) and the first copy comes on the date after. A task with a due
+    date keeps its dates, counts as the current period's task, and the first
+    copy comes on the next date.
     Returns the series, or None.
     """
     today = today or timezone.localdate()
@@ -181,16 +186,24 @@ def set_repeat(task, spec, user=None, today=None):
     if spec['end_date'] and spec['end_date'] < today:
         raise ValidationError('The end date has passed.')
     with transaction.atomic():
-        if rule is None:
+        new_series = rule is None
+        if new_series:
             rule = RecurringTask(project=task.project, start_date=today, created_by=user)
         for name, value in spec.items():
             setattr(rule, name, value)
-        rule.next_date = next_after(rule, today)
+        first = first_on_or_after(rule, today) if new_series and task.due_date is None else None
+        rule.next_date = next_after(rule, first or today)
         rule.save()
         if task.recurring_id != rule.pk:
             task.recurring = rule
-            task.recurring_date = latest_on_or_before(rule, today) or today
+            task.recurring_date = first or latest_on_or_before(rule, today) or today
             Task.objects.filter(pk=task.pk).update(recurring=rule, recurring_date=task.recurring_date)
+        if first is not None:
+            task.due_date = first
+            if task.start_date is None or task.start_date > first:
+                task.start_date = first
+            task._changed_by = user
+            task.save()
     return rule
 
 
@@ -217,9 +230,9 @@ def _first_column(project):
 
 
 def _due_offset(task):
-    """How many days after its start the task is due, or None."""
+    """How many days after its start the task is due: 0 (due on its start) when it has no due date."""
     if task.due_date is None:
-        return None
+        return 0
     start = task.start_date or task.recurring_date or timezone.localtime(task.created_at).date()
     return max((task.due_date - start).days, 0)
 
@@ -245,7 +258,7 @@ def create_task_for(rule, day):
                 assignee=assignee,
                 priority=source.priority,
                 start_date=day,
-                due_date=day + timedelta(days=offset) if offset is not None else None,
+                due_date=day + timedelta(days=offset),
                 estimate_minutes=source.estimate_minutes,
                 billable=source.billable,
                 recurring=rule,

@@ -16,6 +16,9 @@ from apps.tasks.models import RecurringTask, Task
 
 pytestmark = pytest.mark.django_db
 
+# A due date the task already has: Repeat leaves its dates alone.
+DUE = date(2026, 11, 19)
+
 
 def _rule(project=None, **extra):
     values = {
@@ -98,17 +101,57 @@ def _repeat(task, today=date(2026, 11, 19), **values):
 
 
 def test_setting_repeat_makes_the_task_this_periods_and_schedules_the_next():
-    task = TaskFactory(title='Checks')
+    task = TaskFactory(due_date=DUE, title='Checks')
     rule = _repeat(task)
     task.refresh_from_db()
-    # The series starts today, so today is this task's date; the first copy comes on 1 Dec.
+    # The task has a due date: it is this period's task and keeps its dates; the first copy comes on 1 Dec.
     assert task.recurring == rule and task.recurring_date == date(2026, 11, 19)
+    assert task.start_date is None and task.due_date == DUE
     assert rule.start_date == date(2026, 11, 19) and rule.next_date == date(2026, 12, 1)
     assert recurring.summary(task) == 'Every month on day 1'
 
 
-def test_changing_repeat_on_any_task_changes_the_series():
+def test_repeat_on_a_task_without_due_date_dates_it_on_the_next_date():
+    task = TaskFactory(title='Maintenance')
+    rule = _repeat(task)  # on 19 Nov, every month on day 1
+    task.refresh_from_db()
+    # The task becomes the 1 Dec task: Start = Due = 1 Dec, and the first copy comes on 1 Jan.
+    assert task.start_date == date(2026, 12, 1) and task.due_date == date(2026, 12, 1)
+    assert task.recurring_date == date(2026, 12, 1) and rule.next_date == date(2027, 1, 1)
+    assert recurring.create_due_tasks(today=date(2026, 12, 1)) == []
+    copy = recurring.create_due_tasks(today=date(2027, 1, 1))[0]
+    assert copy.start_date == date(2027, 1, 1) and copy.due_date == date(2027, 1, 1)
+
+
+def test_repeat_on_a_date_of_the_series_dates_the_task_today():
     task = TaskFactory()
+    rule = _repeat(task, today=date(2026, 12, 1))
+    task.refresh_from_db()
+    assert task.start_date == task.due_date == task.recurring_date == date(2026, 12, 1)
+    assert rule.next_date == date(2027, 1, 1)
+
+
+def test_repeat_keeps_an_earlier_start_date():
+    task = TaskFactory(start_date=date(2026, 11, 25))
+    _repeat(task)
+    task.refresh_from_db()
+    assert task.start_date == date(2026, 11, 25) and task.due_date == date(2026, 12, 1)
+
+
+def test_changing_repeat_does_not_date_the_task_again():
+    task = TaskFactory()
+    rule = _repeat(task)
+    Task.objects.filter(pk=task.pk).update(start_date=None, due_date=None)
+    task.refresh_from_db()
+    _repeat(task, repeat_month_day='15')
+    task.refresh_from_db()
+    assert task.due_date is None
+    rule.refresh_from_db()
+    assert rule.next_date == date(2026, 12, 15)
+
+
+def test_changing_repeat_on_any_task_changes_the_series():
+    task = TaskFactory(due_date=DUE)
     rule = _repeat(task)
     copy = recurring.create_task_for(rule, date(2026, 12, 1))
     _repeat(copy, today=date(2026, 12, 2), repeat='weekly', repeat_days='0', repeat_end='2027-03-01')
@@ -120,7 +163,7 @@ def test_changing_repeat_on_any_task_changes_the_series():
 
 
 def test_never_ends_the_series_and_keeps_the_tasks():
-    task = TaskFactory()
+    task = TaskFactory(due_date=DUE)
     rule = _repeat(task)
     copy = recurring.create_task_for(rule, date(2026, 12, 1))
     assert recurring.set_repeat(copy, None) is None
@@ -169,16 +212,17 @@ def test_a_copy_is_the_latest_task_again():
 
 
 def test_the_next_copy_follows_changes_to_the_latest_task():
-    task = TaskFactory(title='Checks')
+    task = TaskFactory(due_date=DUE, title='Checks')
     rule = _repeat(task)
     copy = recurring.create_task_for(rule, date(2026, 12, 1))
     Task.objects.filter(pk=copy.pk).update(title='Checks and report', due_date=None)
     following = recurring.create_task_for(rule, date(2027, 1, 1))
-    assert following.title == 'Checks and report' and following.due_date is None
+    # Without a due date on the task it copies, the copy is due on its own date.
+    assert following.title == 'Checks and report' and following.due_date == date(2027, 1, 1)
 
 
 def test_a_new_task_comes_even_when_the_last_one_is_open():
-    task = TaskFactory()
+    task = TaskFactory(due_date=DUE)
     _repeat(task)
     assert len(recurring.create_due_tasks(today=date(2026, 12, 1))) == 1
     assert len(recurring.create_due_tasks(today=date(2027, 1, 1))) == 1
@@ -186,7 +230,7 @@ def test_a_new_task_comes_even_when_the_last_one_is_open():
 
 
 def test_missed_dates_are_skipped_not_created_late():
-    task = TaskFactory()
+    task = TaskFactory(due_date=DUE)
     rule = _repeat(task)
     created = recurring.create_due_tasks(today=date(2027, 2, 10))
     assert [item.recurring_date for item in created] == [date(2027, 2, 1)]
@@ -195,7 +239,7 @@ def test_missed_dates_are_skipped_not_created_late():
 
 
 def test_inactive_project_creates_nothing_but_moves_on():
-    task = TaskFactory()
+    task = TaskFactory(due_date=DUE)
     rule = _repeat(task)
     Project.objects.filter(pk=task.project_id).update(status=Project.ON_HOLD)
     assert recurring.create_due_tasks(today=date(2026, 12, 1)) == []
@@ -204,14 +248,14 @@ def test_inactive_project_creates_nothing_but_moves_on():
 
 
 def test_one_task_per_date():
-    rule = _repeat(TaskFactory())
+    rule = _repeat(TaskFactory(due_date=DUE))
     assert recurring.create_task_for(rule, date(2026, 12, 1)) is not None
     assert recurring.create_task_for(rule, date(2026, 12, 1)) is None
 
 
 def test_assignee_without_access_is_dropped():
     outsider = UserFactory()
-    task = TaskFactory(assignee=outsider)
+    task = TaskFactory(due_date=DUE, assignee=outsider)
     rule = _repeat(task)
     assert recurring.create_task_for(rule, date(2026, 12, 1)).assignee is None
 
@@ -245,10 +289,22 @@ def test_drawer_shows_repeat_and_saves_it(client):
     assert response.status_code == 200
     assert b'Next task ' in response.content and b'value="0" checked' in response.content
     trigger = json.loads(response['HX-Trigger'])
-    assert trigger['infoToast']['message'].startswith('Repeats every week on Mon, Thu. Next task on ')
-    assert f'taskUpdated-{task.pk}' in trigger
     task.refresh_from_db()
     assert task.recurring.weekdays == '0,3'
+    # The task had no due date: it now has the series' first date, shown again in the drawer.
+    assert task.due_date == task.recurring_date and task.start_date == task.due_date
+    assert trigger['infoToast']['message'] == (
+        f'Repeats every week on Mon, Thu. This task is due {task.due_date:%-d %b %Y}. '
+        f'Next task on {task.recurring.next_date:%-d %b %Y}.'
+    )
+    assert f'taskUpdated-{task.pk}' in trigger and 'activityUpdated' in trigger
+    assert f'id="due-date-value-{task.pk}" hx-swap-oob="true"'.encode() in response.content
+    assert f'id="start-date-value-{task.pk}" hx-swap-oob="true"'.encode() in response.content
+
+    # Changing the series leaves the dates alone.
+    response = _post_repeat(client, task, repeat='weekly', repeat_interval='2', repeat_days=['0'])
+    assert b'hx-swap-oob' not in response.content
+    assert 'This task is due' not in json.loads(response['HX-Trigger'])['infoToast']['message']
 
     response = _post_repeat(client, task, repeat='never')
     assert json.loads(response['HX-Trigger'])['infoToast']['message'] == 'This task no longer repeats.'
@@ -286,6 +342,7 @@ def test_new_task_with_repeat(client):
     assert response.status_code == 200
     task = Task.objects.get(title='Social posts')
     assert task.recurring.frequency == RecurringTask.WEEKLY and task.recurring.weekdays == '4'
+    assert task.due_date.weekday() == 4 and task.start_date == task.due_date == task.recurring_date
 
 
 def test_new_task_with_a_wrong_repeat_is_not_created(client):
