@@ -321,3 +321,37 @@ class TestMailboxSettings:
         assert response.status_code == 302, response.content.decode()[:2000]
         company = Company.load()
         assert company.send_days == '0,2' and company.send_timezone == 'Europe/Bucharest'
+
+
+class TestEmailFooter:
+    def _body(self, lead, mailbox, body):
+        message = outbox.create_draft(lead, subject='Hi', body=body)
+        return outbox.build_mime(message, mailbox).get_content()
+
+    def test_no_footer_by_default_even_with_a_company_address(self, lead, mailbox):
+        company = Company.load()
+        company.legal_name, company.address = 'Jane Doe', '1 Home Street, London'
+        company.save()
+        body = self._body(lead, mailbox, 'Hello')
+        assert 'Jane Doe' not in body and 'Home Street' not in body
+
+    def test_footer_from_sending_settings(self, lead, mailbox):
+        company = Company.load()
+        company.email_footer = '  WebFTL · contact@webftl.com\n'
+        company.save()
+        assert self._body(lead, mailbox, 'Hello').rstrip().endswith('Hello\n\n--\nWebFTL · contact@webftl.com')
+
+    def test_footer_not_repeated_when_the_message_has_it(self, lead, mailbox):
+        company = Company.load()
+        company.email_footer = 'WebFTL · contact@webftl.com'
+        company.save()
+        assert self._body(lead, mailbox, 'Hello\n\nWebFTL · contact@webftl.com').count('contact@webftl.com') == 1
+
+    def test_footer_saved_in_settings(self, client, admin):
+        client.force_login(admin)
+        response = client.post(reverse('settings_sending'), {
+            'days': ['0'], 'send_start': '09:00', 'send_end': '17:00', 'send_timezone': 'Europe/London',
+            'daily_send_limit': 20, 'send_gap_min': 1, 'send_gap_max': 3, 'email_footer': 'WebFTL',
+        })
+        assert response.status_code == 302
+        assert Company.load().email_footer == 'WebFTL'

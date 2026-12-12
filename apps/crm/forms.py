@@ -296,15 +296,16 @@ class SendingForm(forms.ModelForm):
 
     class Meta:
         model = Company
-        fields = ['send_start', 'send_end', 'send_timezone', 'daily_send_limit', 'send_gap_min', 'send_gap_max']
+        fields = ['send_start', 'send_end', 'send_timezone', 'daily_send_limit', 'send_gap_min', 'send_gap_max', 'email_footer']
         labels = {
             'send_start': 'From', 'send_end': 'To', 'send_timezone': 'Time zone',
             'daily_send_limit': 'Daily limit per mailbox', 'send_gap_min': 'Gap from (minutes)',
-            'send_gap_max': 'Gap to (minutes)',
+            'send_gap_max': 'Gap to (minutes)', 'email_footer': 'Email footer',
         }
         widgets = {
             'send_start': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
             'send_end': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
+            'email_footer': forms.Textarea(attrs={'rows': 3, 'placeholder': 'WebFTL · contact@webftl.com · webftl.com'}),
         }
 
     def __init__(self, *args, **kwargs):

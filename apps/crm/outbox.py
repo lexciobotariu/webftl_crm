@@ -183,9 +183,10 @@ def build_mime(message, mailbox, previous=None):
             mime['In-Reply-To'] = reference
             mime['References'] = reference
     body = message.body
-    if company.legal_name and company.legal_name not in body:
-        # The sender's company, as the law asks of business email.
-        body = f'{body}\n\n--\n{company.legal_name}' + (f', {" ".join(company.address.split())}' if company.address else '')
+    footer = company.email_footer.strip()
+    if footer and footer not in body:
+        # Who sends it (Settings > Sending), as UK law asks of business email.
+        body = f'{body}\n\n--\n{footer}'
     mime.set_content(body)
     return mime
 
