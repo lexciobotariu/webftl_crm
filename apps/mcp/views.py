@@ -4,11 +4,9 @@ from datetime import timedelta
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
@@ -19,15 +17,12 @@ from oauth2_provider.models import (
     get_refresh_token_model,
 )
 
-from apps.leads.imports import TEXT_FIELDS, import_lead
 from apps.tasks.sources import CLAUDE, acting_via
 
 from . import protocol
-from .lead_tools import LEADS_WRITE
 from .oauth import authenticate, can_use_mcp, resource_metadata_url
 
 REQUESTS_PER_MINUTE = 120
-ALLOWED_IMPORT_FIELDS = {*TEXT_FIELDS, 'about', 'source', 'labels', 'draft', 'template', 'variables'}
 MAX_BODY_BYTES = 1024 * 1024
 # How often "last used" is written for one token.
 LAST_USED_EVERY = timedelta(minutes=1)
@@ -149,55 +144,6 @@ def _mcp_answer(request):
     return JsonResponse(answer)
 
 
-@csrf_exempt
-def api_lead_import(request):
-    """``POST /api/leads/import``: one lead as JSON, for scripts that would rather not speak MCP.
-
-    The same bearer token as /mcp (an app connected under Security, with the
-    Leads scope), and the same rules as the ``create_lead`` tool. Answers
-    ``{lead_id, created, status, skipped, url}``.
-    """
-    if request.method != 'POST':
-        response = HttpResponse(status=405)
-        response['Allow'] = 'POST'
-        return response
-    if 'HTTP_AUTHORIZATION' not in request.META:
-        return _unauthorized(request)
-    token = authenticate(request)
-    if token is None:
-        return _unauthorized(request, 'invalid_token')
-    if not can_use_mcp(token.user):
-        return JsonResponse({'error': 'Your permission preset does not allow connected apps.'}, status=403)
-    if LEADS_WRITE not in token.scope.split():
-        return JsonResponse({'error': 'This connection may not add leads (Leads was unticked when it was allowed).'}, status=403)
-    if _over_limit(token):
-        response = JsonResponse({'error': 'Too many requests, wait a minute.'}, status=429)
-        response['Retry-After'] = '60'
-        return response
-    if len(request.body) > MAX_BODY_BYTES:
-        return JsonResponse({'error': 'Request too large.'}, status=413)
-    try:
-        data = json.loads(request.body)
-    except (TypeError, ValueError):
-        return JsonResponse({'error': 'The body must be JSON.'}, status=400)
-    if not isinstance(data, dict):
-        return JsonResponse({'error': 'Send one lead as a JSON object.'}, status=400)
-    unknown = set(data) - ALLOWED_IMPORT_FIELDS
-    if unknown:
-        return JsonResponse({'error': f'Unknown field(s): {", ".join(sorted(unknown))}.'}, status=400)
-    _touch(token)
-    try:
-        with acting_via(CLAUDE, _app_name(token)):
-            result = import_lead(token.user, data)
-    except PermissionDenied as error:
-        return JsonResponse({'error': str(error)}, status=403)
-    except ValidationError as error:
-        return JsonResponse({'error': error.messages[0]}, status=400)
-    if result['lead_id']:
-        result['url'] = request.build_absolute_uri(reverse('lead_detail', args=[result['lead_id']]))
-    return JsonResponse(result, status=201 if result['created'] else 200)
-
-
 def connected_apps(user):
     """Applications that hold a live token for ``user``: name, since, last used, scopes."""
     AccessToken = get_access_token_model()
@@ -234,4 +180,3 @@ def disconnect(request, client_id):
         get_grant_model().objects.filter(user=request.user, application=application).delete()
         messages.success(request, f'Disconnected {application.name or "the app"}.')
     return redirect('mfa_index')
-

@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No migrations, no new dependencies, nothing to set in Dokploy.
 
-### Fixed
-- `POST /api/leads/import` answered 401 `invalid_token` to tokens that agents ask for with `resource=https://crm-v2.webftl.com/mcp` (RFC 8707), although the same token worked on `/mcp`. A token issued for `/mcp` is now accepted on the CRM's own `/api/` on the same host; tokens for any other host are still refused
+### Removed
+- `POST /api/leads/import`. Apps bring leads in through the MCP tool `create_lead`, with the same token, fields and rules, like every other agent; one way in instead of two. The REST endpoint also refused tokens issued for `/mcp` (401 `invalid_token`), which is how the audit found it. `docs/leads-import-api.md` now describes the MCP calls
 
 ## [0.52.0] - 2026-12-12
 

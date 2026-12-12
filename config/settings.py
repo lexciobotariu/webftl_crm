@@ -247,8 +247,6 @@ OAUTH2_PROVIDER = {
     'DCR_REGISTRATION_PERMISSION_CLASSES': ('oauth2_provider.dcr.AllowAllDCRPermission',),
     'DCR_REGISTRATION_TOKEN_EXPIRE_SECONDS': 60 * 60 * 24 * 30,
     'OAUTH2_PROTECTED_RESOURCE_NAME': 'WebFTL CRM',
-    # A token for /mcp also works on the CRM's own /api/ (the leads import).
-    'RESOURCE_SERVER_TOKEN_RESOURCE_VALIDATOR': 'apps.mcp.audience.validate_resource',
     # Desktop agents that return to their own scheme (cursor://…) besides http(s).
     'ALLOWED_REDIRECT_URI_SCHEMES': ['http', 'https'] + [
         s.strip().lower() for s in env_value('MCP_REDIRECT_SCHEMES', 'cursor,vscode,vscode-insiders,windsurf').split(',')
