@@ -5,9 +5,11 @@ emails (``ClientMessage.lead``); converting it creates or picks a client and
 moves those over, and the lead stays behind as Converted with a link to it.
 """
 from django.conf import settings
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
+HEX_COLOR = RegexValidator(r'^#[0-9a-fA-F]{6}$', 'Pick a colour (#rrggbb).')
 
 class LeadStatus(models.Model):
     """A column of the leads board. Admins edit them in Settings > Leads.
@@ -20,10 +22,12 @@ class LeadStatus(models.Model):
     WON = 'won'
     LOST = 'lost'
     KIND_CHOICES = [(OPEN, 'Open'), (WON, 'Won'), (LOST, 'Lost')]
-    COLOR_CHOICES = [
-        ('zinc', 'Grey'), ('blue', 'Blue'), ('violet', 'Violet'), ('amber', 'Amber'),
-        ('green', 'Green'), ('red', 'Red'),
-    ]
+    # Any colour, picked like project labels (hex). The six named colours of 0.45–0.52 map to these.
+    NAMED_COLORS = {
+        'zinc': '#a1a1aa', 'blue': '#38bdf8', 'violet': '#a78bfa', 'amber': '#fbbf24',
+        'green': '#34d399', 'red': '#fb7185',
+    }
+    DEFAULT_COLOR = '#a1a1aa'
 
     # Something that moves a lead here by itself. Each happens in one status at most.
     IMPORTED = 'imported'
@@ -38,7 +42,7 @@ class LeadStatus(models.Model):
 
     name = models.CharField(max_length=50)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=OPEN)
-    color = models.CharField(max_length=10, choices=COLOR_CHOICES, default='zinc')
+    color = models.CharField(max_length=7, default=DEFAULT_COLOR, validators=[HEX_COLOR])
     position = models.PositiveIntegerField(default=0)
     trigger = models.CharField(max_length=20, choices=TRIGGER_CHOICES, blank=True, default='', db_default='')
 
@@ -89,7 +93,7 @@ class LeadLabel(models.Model):
     """A tag on leads (Hot, Tier 1, ...). Edited in Settings > Leads; apps may add new ones when importing."""
 
     name = models.CharField(max_length=50, unique=True)
-    color = models.CharField(max_length=10, choices=LeadStatus.COLOR_CHOICES, default='zinc')
+    color = models.CharField(max_length=7, default=LeadStatus.DEFAULT_COLOR, validators=[HEX_COLOR])
     position = models.PositiveIntegerField(default=0)
 
     class Meta:

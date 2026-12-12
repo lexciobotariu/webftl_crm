@@ -1,11 +1,11 @@
-"""Lead tools on /mcp and the POST /api/leads/import endpoint."""
+"""Lead tools on /mcp."""
 import pytest
 
 from apps.accounts.factories import AdminUserFactory
 from apps.leads.factories import LeadFactory, status
 from apps.leads.models import BlockedContact, Lead, LeadLabel
 
-from .conftest import McpClient, make_application, make_token
+from .conftest import McpClient, make_token
 
 pytestmark = pytest.mark.django_db
 
@@ -80,39 +80,6 @@ class TestLeadTools:
         assert 'list_leads' not in names and 'search_tasks' in names
 
 
-class TestImportEndpoint:
-    def post(self, client, token, data):
-        return client.post(
-            '/api/leads/import', data=data, content_type='application/json', HTTP_AUTHORIZATION=f'Bearer {token}',
-        )
-
-    def test_creates_then_updates(self, client, admin):
-        token = make_token(admin, scope=LEADS, application=make_application(name='Social audit'))
-        data = {'name': 'Roof Ltd', 'website': 'https://roof.co.uk/', 'email': 'info@roof.co.uk', 'labels': ['Tier 3']}
-        first = self.post(client, token, data)
-        assert first.status_code == 201, first.content
-        body = first.json()
-        assert body['created'] is True and body['status'] == 'New' and body['skipped'] is None
-        second = self.post(client, token, data)
-        assert second.status_code == 200 and second.json()['lead_id'] == body['lead_id']
-        assert Lead.objects.count() == 1
-
-    def test_needs_a_token_with_leads(self, client, admin):
-        assert client.post('/api/leads/import', data={}, content_type='application/json').status_code == 401
-        tasks_only = make_token(admin, scope='tasks:read')
-        assert self.post(client, tasks_only, {'name': 'X'}).status_code == 403
-
-    def test_bad_input(self, client, admin):
-        token = make_token(admin, scope=LEADS)
-        assert self.post(client, token, {'name': ''}).status_code == 400
-        response = self.post(client, token, {'name': 'X', 'tier': 3})
-        assert response.status_code == 400 and 'tier' in response.json()['error']
-        assert self.post(client, token, ['x']).status_code == 400
-
-    def test_get_is_not_allowed(self, client):
-        assert client.get('/api/leads/import').status_code == 405
-
-
 class TestDraftTools:
     def test_create_with_draft_then_rewrite_it(self, leads_mcp):
         created = ok(leads_mcp.call(
@@ -169,15 +136,3 @@ class TestTemplateTools:
         saved = ok(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive', variables={'finding': 'X.'}))
         assert saved['draft']['body'] == 'Hi,\n\nX.'
         assert 'needs' in refused(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive'))
-
-    def test_import_endpoint_takes_template(self, client, admin, template):
-        import json as _json
-
-        token = make_token(admin, scope=LEADS)
-        response = client.post(
-            '/api/leads/import', _json.dumps({'name': 'Roof', 'email': 'b@roof.co.uk', 'template': 'inactive',
-                                              'variables': {'finding': 'Y.'}}),
-            content_type='application/json', HTTP_AUTHORIZATION=f'Bearer {token}',
-        )
-        assert response.status_code == 201, response.content
-        assert response.json()['draft_id']

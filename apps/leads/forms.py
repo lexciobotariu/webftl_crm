@@ -132,11 +132,15 @@ class ConvertForm(forms.Form):
         return cleaned
 
 
+COLOR_INPUT = 'w-16 h-9 bg-panel border border-border-subtle rounded-control cursor-pointer p-0.5'
+
+
 class LeadStatusForm(forms.ModelForm):
     class Meta:
         model = LeadStatus
         fields = ['name', 'kind', 'color', 'position', 'trigger']
-        labels = {'trigger': 'Automatically'}
+        labels = {'trigger': 'Automatically', 'color': 'Colour'}
+        widgets = {'color': forms.TextInput(attrs={'type': 'color', 'class': COLOR_INPUT})}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -190,6 +194,7 @@ class LeadLabelForm(_SettingsForm):
         model = LeadLabel
         fields = ['name', 'color', 'position']
         labels = {'color': 'Colour'}
+        widgets = {'color': forms.TextInput(attrs={'type': 'color', 'class': COLOR_INPUT})}
 
     def clean_name(self):
         name = self.cleaned_data['name'].strip()

@@ -4,11 +4,11 @@ from .models import Lead, LeadSource, LeadStatus
 
 # The statuses and sources leads migration 0002 seeds.
 STATUSES = (
-    ('New', LeadStatus.OPEN, 'blue'),
-    ('Contacted', LeadStatus.OPEN, 'violet'),
-    ('Proposal sent', LeadStatus.OPEN, 'amber'),
-    ('Won', LeadStatus.WON, 'green'),
-    ('Lost', LeadStatus.LOST, 'red'),
+    ('New', LeadStatus.OPEN, '#38bdf8'),
+    ('Contacted', LeadStatus.OPEN, '#a78bfa'),
+    ('Proposal sent', LeadStatus.OPEN, '#fbbf24'),
+    ('Won', LeadStatus.WON, '#34d399'),
+    ('Lost', LeadStatus.LOST, '#fb7185'),
 )
 
 

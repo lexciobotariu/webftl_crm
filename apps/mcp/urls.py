@@ -22,7 +22,6 @@ urlpatterns = [
     path('', include(oauth_patterns)),
     path('mcp', views.mcp_endpoint, name='mcp'),
     path('mcp/', views.mcp_endpoint),
-    path('api/leads/import', views.api_lead_import, name='api_lead_import'),
     path('.well-known/oauth-protected-resource', ResourceMetadataView.as_view(), name='mcp_resource_metadata'),
     path('.well-known/oauth-protected-resource/mcp', ResourceMetadataView.as_view()),
     path('security/connected-apps/<str:client_id>/disconnect/', views.disconnect, name='mcp_disconnect'),

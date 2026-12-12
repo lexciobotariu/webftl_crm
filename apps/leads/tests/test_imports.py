@@ -158,8 +158,12 @@ class TestDoNotContact:
 class TestSettingsPages:
     def test_labels_page(self, client, admin):
         client.force_login(admin)
-        assert client.post('/settings/lead-labels/add/', {'name': 'Hot', 'color': 'red', 'position': 0}).status_code == 302
-        assert client.post('/settings/lead-labels/add/', {'name': 'hot', 'color': 'red', 'position': 1}).status_code == 400
+        assert client.post('/settings/lead-labels/add/', {'name': 'Hot', 'color': '#fb7185', 'position': 0}).status_code == 302
+        assert client.post('/settings/lead-labels/add/', {'name': 'hot', 'color': '#fb7185', 'position': 1}).status_code == 400
+        # Any colour, as hex, like project labels; old colour names are refused.
+        assert client.post('/settings/lead-labels/add/', {'name': 'Cold', 'color': '#123abc', 'position': 2}).status_code == 302
+        assert LeadLabel.objects.get(name='Cold').color == '#123abc'
+        assert client.post('/settings/lead-labels/add/', {'name': 'Warm', 'color': 'red', 'position': 3}).status_code == 400
         page = client.get('/settings/lead-labels/')
         assert b'Hot' in page.content
 
@@ -175,14 +179,14 @@ class TestSettingsPages:
         new, contacted = status('New'), status('Contacted')
         LeadStatus.objects.filter(pk=new.pk).update(trigger=LeadStatus.IMPORTED)
         response = client.post(f'/settings/lead-statuses/{contacted.pk}/', {
-            f's{contacted.pk}-name': 'Contacted', f's{contacted.pk}-kind': 'open', f's{contacted.pk}-color': 'violet',
+            f's{contacted.pk}-name': 'Contacted', f's{contacted.pk}-kind': 'open', f's{contacted.pk}-color': '#a78bfa',
             f's{contacted.pk}-position': 1, f's{contacted.pk}-trigger': 'imported',
         })
         assert response.status_code == 400
         assert b'does that already' in response.content
 
     def test_board_shows_labels_and_filters(self, client, admin):
-        hot = LeadLabel.objects.create(name='Hot', color='red')
+        hot = LeadLabel.objects.create(name='Hot', color='#fb7185')
         lead = LeadFactory(name='Labelled Co')
         lead.labels.add(hot)
         LeadFactory(name='Plain Co')
