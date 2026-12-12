@@ -5,7 +5,7 @@
 {% block settings_content %}
 {% with field="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-sm text-zinc-100 focus:border-border-strong focus:outline-none" %}
 <section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
-    {% include "crm/settings/_card_header.html" with icon="columns-3" title="Lead statuses" description="The columns of the leads board, left to right by position. Open statuses are the pipeline. A lead reaches Won when it becomes a client; Lost asks why. Keep at least one of each. Automatically: where leads that apps send (the API, MCP agents) start; without one they start in the first Open status." %}
+    {% include "crm/settings/_card_header.html" with icon="columns-3" title="Lead statuses" description="The columns of the leads board, left to right by position. Open statuses are the pipeline. A lead reaches Won when it becomes a client; Lost asks why. Keep at least one of each. Automatically: where leads that apps and agents send start (without one, the first Open status), and where a lead moves when its first email goes out or they reply." %}
     {% if status_error %}<p class="px-5 pt-4 text-sm text-error">{{ status_error }}</p>{% endif %}
     {% if edit_form and edit_form.errors %}<p class="px-5 pt-4 text-sm text-error">{% for errors in edit_form.errors.values %}{{ errors.0 }} {% endfor %}</p>{% endif %}
     <div class="overflow-x-auto">
@@ -18,17 +18,17 @@
                 <th class="px-3 py-2 font-medium">Automatically</th>
                 <th class="px-3 py-2 font-medium w-20">Position</th>
                 <th class="px-3 py-2 font-medium text-right">Leads</th>
-                <th class="px-5 py-2 font-medium w-32"></th>
+                <th class="px-3 py-2 font-medium"></th>
             </tr>
         </thead>
         <tbody class="divide-y divide-border-subtle">
             {% for status in statuses %}
             <tr>
-                <td class="px-5 py-2">
+                <td class="pl-5 pr-3 py-2">
                     <form id="status-{{ status.pk }}" method="post" action="{% url 'lead_status_edit' status.pk %}">{% csrf_token %}</form>
                     <div class="flex items-center gap-2">
                         {% include "leads/partials/status_dot.html" %}
-                        <input form="status-{{ status.pk }}" type="text" name="s{{ status.pk }}-name" value="{{ status.name }}" maxlength="50" required aria-label="Name" class="w-full {{ field }}">
+                        <input form="status-{{ status.pk }}" type="text" name="s{{ status.pk }}-name" value="{{ status.name }}" maxlength="50" required aria-label="Name" class="w-full min-w-[8rem] {{ field }}">
                     </div>
                 </td>
                 <td class="px-3 py-2">
@@ -37,18 +37,16 @@
                     </select>
                 </td>
                 <td class="px-3 py-2">
-                    <select form="status-{{ status.pk }}" name="s{{ status.pk }}-color" aria-label="Colour" class="{{ field }}">
-                        {% for value, label in status.COLOR_CHOICES %}<option value="{{ value }}" {% if value == status.color %}selected{% endif %}>{{ label }}</option>{% endfor %}
-                    </select>
+                    <input form="status-{{ status.pk }}" type="color" name="s{{ status.pk }}-color" value="{{ status.color }}" aria-label="Colour" class="w-10 h-8 bg-elevated border border-border-subtle rounded-control cursor-pointer p-0.5">
                 </td>
                 <td class="px-3 py-2">
-                    <select form="status-{{ status.pk }}" name="s{{ status.pk }}-trigger" aria-label="Automatically" class="{{ field }}">
+                    <select form="status-{{ status.pk }}" name="s{{ status.pk }}-trigger" aria-label="Automatically" class="w-full max-w-[13rem] {{ field }}">
                         {% for value, label in status.TRIGGER_CHOICES %}<option value="{{ value }}" {% if value == status.trigger %}selected{% endif %}>{{ label }}</option>{% endfor %}
                     </select>
                 </td>
-                <td class="px-3 py-2"><input form="status-{{ status.pk }}" type="number" min="0" name="s{{ status.pk }}-position" value="{{ status.position }}" aria-label="Position" class="w-16 {{ field }}"></td>
+                <td class="px-3 py-2"><input form="status-{{ status.pk }}" type="number" min="0" name="s{{ status.pk }}-position" value="{{ status.position }}" aria-label="Position" class="w-14 {{ field }}"></td>
                 <td class="px-3 py-2 text-sm text-zinc-400 text-right tabular-nums">{{ status.lead_count }}</td>
-                <td class="px-5 py-2 text-right whitespace-nowrap">
+                <td class="pl-1 pr-4 py-2 text-right whitespace-nowrap">
                     <button form="status-{{ status.pk }}" type="submit" class="text-xs text-zinc-300 hover:text-zinc-50">Save</button>
                     <form method="post" action="{% url 'lead_status_delete' status.pk %}" class="inline ml-3">
                         {% csrf_token %}

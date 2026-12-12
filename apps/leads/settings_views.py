@@ -123,7 +123,6 @@ def lead_source_delete(request, pk):
 def _labels_page(request, form=None, edit_form=None, status=200):
     return _render(request, 'lead_labels.html', 'settings_lead_labels', {
         'labels': LeadLabel.objects.annotate(lead_count=Count('leads')),
-        'color_choices': LeadStatus.COLOR_CHOICES,
         'form': form or LeadLabelForm(initial={'position': LeadLabel.objects.count()}),
         'edit_form': edit_form,
     }, status=status)

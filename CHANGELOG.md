@@ -5,12 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.52.1] - 2026-12-12
+## [0.53.0] - 2026-12-12
 
-No migrations, no new dependencies, nothing to set in Dokploy.
+One migration in `leads` (lead status and label colours become hex; the six named colours are converted to the same shades, so nothing looks different). No new dependencies, nothing to set in Dokploy.
+
+### Changed
+- **Any colour for lead statuses and lead labels**, picked like project labels (the colour picker), in Settings > Lead statuses and Settings > Lead labels
+- Settings > Lead statuses: the Name field no longer shrinks to nothing; the table fits without scrolling sideways
 
 ### Removed
-- `POST /api/leads/import`. Apps bring leads in through the MCP tool `create_lead`, with the same token, fields and rules, like every other agent; one way in instead of two. The REST endpoint also refused tokens issued for `/mcp` (401 `invalid_token`), which is how the audit found it. `docs/leads-import-api.md` now describes the MCP calls
+- `POST /api/leads/import`. Apps bring leads in through the MCP tool `create_lead`, with the same token, fields and rules, like every other agent: one way in instead of two. (The endpoint also refused tokens issued for `/mcp` with 401 `invalid_token`.) `docs/leads-import-api.md` now describes the MCP calls
 
 ## [0.52.0] - 2026-12-12
 

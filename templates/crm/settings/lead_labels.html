@@ -25,12 +25,10 @@
             <tr>
                 <td class="px-5 py-2">
                     <form id="label-{{ label.pk }}" method="post" action="{% url 'lead_label_edit' label.pk %}">{% csrf_token %}</form>
-                    <div class="flex items-center gap-2">{% include "leads/partials/status_dot.html" with status=label %}<input form="label-{{ label.pk }}" type="text" name="l{{ label.pk }}-name" value="{{ label.name }}" maxlength="50" required aria-label="Name" class="w-full {{ field }}"></div>
+                    <div class="flex items-center gap-2">{% include "leads/partials/status_dot.html" with status=label %}<input form="label-{{ label.pk }}" type="text" name="l{{ label.pk }}-name" value="{{ label.name }}" maxlength="50" required aria-label="Name" class="w-full min-w-[10rem] {{ field }}"></div>
                 </td>
                 <td class="px-3 py-2">
-                    <select form="label-{{ label.pk }}" name="l{{ label.pk }}-color" aria-label="Colour" class="{{ field }}">
-                        {% for value, name in color_choices %}<option value="{{ value }}" {% if value == label.color %}selected{% endif %}>{{ name }}</option>{% endfor %}
-                    </select>
+                    <input form="label-{{ label.pk }}" type="color" name="l{{ label.pk }}-color" value="{{ label.color }}" aria-label="Colour" class="w-10 h-8 bg-elevated border border-border-subtle rounded-control cursor-pointer p-0.5">
                 </td>
                 <td class="px-3 py-2"><input form="label-{{ label.pk }}" type="number" min="0" name="l{{ label.pk }}-position" value="{{ label.position }}" aria-label="Position" class="w-16 {{ field }}"></td>
                 <td class="px-3 py-2 text-sm text-zinc-400 text-right tabular-nums">{{ label.lead_count }}</td>
