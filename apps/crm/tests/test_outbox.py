@@ -1,0 +1,323 @@
+"""Lead emails through Gmail: drafts, the queue and its window, replies, bounces. Gmail is faked."""
+import base64
+import datetime
+from email import message_from_bytes, policy
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.urls import reverse
+
+from apps.accounts.factories import AdminUserFactory
+from apps.clients.models import ClientMessage
+from apps.crm import outbox
+from apps.crm.gmail import GmailError
+from apps.crm.models import Company, Mailbox
+from apps.leads import imports
+from apps.leads.factories import LeadFactory, status
+from apps.leads.models import BlockedContact, LeadStatus
+
+pytestmark = pytest.mark.django_db
+LONDON = ZoneInfo('Europe/London')
+# A Tuesday, 10:00 in London: inside the default window (Mon-Fri 09:00-17:00).
+TUESDAY_10 = datetime.datetime(2026, 12, 15, 10, 0, tzinfo=LONDON)
+
+
+class FakeGmail:
+    def __init__(self, mailbox=None, access_token=None):
+        self.mailbox = mailbox
+        self.sent = []
+        self.labelled = []
+        self.history_items = []
+        self.messages = {}
+        self.fail = None
+
+    def send(self, raw, thread_id=''):
+        if self.fail:
+            raise GmailError(self.fail)
+        self.sent.append((message_from_bytes(raw, policy=policy.default), thread_id))
+        return {'id': f'm{len(self.sent)}', 'threadId': thread_id or f't{len(self.sent)}'}
+
+    def add_label(self, message_id, label_id):
+        self.labelled.append((message_id, label_id))
+
+    def profile(self):
+        return {'emailAddress': self.mailbox.email if self.mailbox else 'x@y.z', 'historyId': '100'}
+
+    def history(self, start):
+        return self.history_items, '200'
+
+    def message(self, message_id):
+        return self.messages[message_id]
+
+
+@pytest.fixture
+def gmail(monkeypatch):
+    fake = FakeGmail()
+    monkeypatch.setattr(outbox, 'Gmail', lambda mailbox=None: fake)
+    return fake
+
+
+@pytest.fixture
+def admin():
+    status()
+    return AdminUserFactory()
+
+
+@pytest.fixture
+def mailbox():
+    return Mailbox.objects.create(
+        email='contact@webftl.com', display_name='Lex · Web FTL', refresh_token='r', label_id='L1',
+        history_id='50', is_default=True,
+    )
+
+
+@pytest.fixture
+def lead(admin):
+    return LeadFactory(name='Roof Ltd', email='info@roof.co.uk')
+
+
+def statuses_with_triggers():
+    LeadStatus.objects.filter(name='Contacted').update(trigger=LeadStatus.SENT)
+    LeadStatus.objects.filter(name='Proposal sent').update(trigger=LeadStatus.REPLIED)
+
+
+class TestDrafts:
+    def test_one_open_draft_per_lead(self, lead, mailbox):
+        draft = outbox.create_draft(lead, subject='Hi', body='Hello')
+        assert draft.state == ClientMessage.DRAFT and draft.mailbox == mailbox and draft.recipients == lead.email
+        with pytest.raises(ValidationError):
+            outbox.create_draft(lead, subject='Again', body='x')
+
+    def test_queue_refuses_blocked_and_do_not_contact(self, lead, mailbox, admin):
+        draft = outbox.create_draft(lead, subject='Hi', body='Hello')
+        BlockedContact.objects.create(value='roof.co.uk')
+        with pytest.raises(ValidationError, match='Do not contact list'):
+            outbox.queue(draft, user=admin)
+        BlockedContact.objects.all().delete()
+        lead.do_not_contact = True
+        lead.save()
+        with pytest.raises(ValidationError, match='Do not contact'):
+            outbox.queue(draft, user=admin)
+
+    def test_queue_needs_a_mailbox(self, lead, admin):
+        draft = outbox.create_draft(lead, subject='Hi', body='Hello')
+        with pytest.raises(ValidationError, match='Connect a mailbox'):
+            outbox.queue(draft, user=admin)
+
+    def test_unqueue_and_skip(self, lead, mailbox, admin):
+        draft = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        assert outbox.unqueue(draft).state == ClientMessage.DRAFT
+        assert outbox.skip(draft).state == ClientMessage.SKIPPED
+
+
+class TestWindow:
+    def test_in_window(self):
+        company = Company.load()
+        assert outbox.in_window(company, TUESDAY_10)
+        assert not outbox.in_window(company, TUESDAY_10.replace(hour=8))
+        assert not outbox.in_window(company, datetime.datetime(2026, 12, 19, 10, tzinfo=LONDON))  # Saturday
+
+    def test_next_window_start_skips_the_weekend(self):
+        company = Company.load()
+        friday_evening = datetime.datetime(2026, 12, 18, 18, tzinfo=LONDON)
+        assert outbox.next_window_start(company, friday_evening) == datetime.datetime(2026, 12, 21, 9, tzinfo=LONDON)
+
+
+class TestSendQueue:
+    def test_sends_one_per_mailbox_first_ones_first_and_moves_the_lead(self, gmail, lead, mailbox, admin):
+        statuses_with_triggers()
+        other = LeadFactory(email='hello@other.co.uk')
+        later = outbox.queue(outbox.create_draft(other, subject='Hi', body='Hello'), user=admin)
+        first = outbox.queue(outbox.create_draft(lead, subject='Your Facebook', body='Hello'), user=admin, first=True)
+
+        assert outbox.send_queue(TUESDAY_10) == 1
+        first.refresh_from_db()
+        later.refresh_from_db()
+        assert first.state == ClientMessage.SENT and later.state == ClientMessage.QUEUED
+        mime, thread = gmail.sent[0]
+        assert mime['From'] == 'Lex · Web FTL <contact@webftl.com>' and mime['To'] == 'info@roof.co.uk'
+        assert mime['List-Unsubscribe'] == '<mailto:contact@webftl.com?subject=unsubscribe>'
+        assert thread == '' and first.gmail_thread_id == 't1'
+        assert gmail.labelled == [('m1', 'L1')]
+        lead.refresh_from_db()
+        assert lead.status.name == 'Contacted'
+
+        # The gap: nothing more from this mailbox until next_send_at.
+        assert outbox.send_queue(TUESDAY_10) == 0
+        mailbox.refresh_from_db()
+        assert mailbox.next_send_at > TUESDAY_10
+        assert outbox.send_queue(mailbox.next_send_at) == 1
+
+    def test_nothing_outside_the_window_or_past_the_daily_limit(self, gmail, lead, mailbox, admin):
+        outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        assert outbox.send_queue(TUESDAY_10.replace(hour=20)) == 0
+        Company.objects.update(daily_send_limit=0)
+        assert outbox.send_queue(TUESDAY_10) == 0
+        assert gmail.sent == []
+
+    def test_blocked_after_queueing_is_skipped(self, gmail, lead, mailbox, admin):
+        message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        imports.block('info@roof.co.uk')
+        assert outbox.send_queue(TUESDAY_10) == 0
+        message.refresh_from_db()
+        assert message.state == ClientMessage.SKIPPED and gmail.sent == []
+
+    def test_gmail_error_marks_failed(self, gmail, lead, mailbox, admin):
+        gmail.fail = 'Gmail answered 403: nope'
+        message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        outbox.send_queue(TUESDAY_10)
+        message.refresh_from_db()
+        assert message.state == ClientMessage.FAILED and message.failed and 'nope' in message.error
+
+    def test_lead_moves_forward_only(self, gmail, lead, mailbox, admin):
+        statuses_with_triggers()
+        lead.status = status('Proposal sent')
+        lead.save()
+        outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        outbox.send_queue(TUESDAY_10)
+        lead.refresh_from_db()
+        assert lead.status.name == 'Proposal sent'
+
+
+def _gmail_message(message_id, thread_id, sender, body, subject='Re: Your Facebook', headers=(), labels=()):
+    data = base64.urlsafe_b64encode(body.encode()).decode()
+    return {
+        'id': message_id, 'threadId': thread_id, 'labelIds': list(labels), 'internalDate': '1765965600000',
+        'payload': {
+            'mimeType': 'text/plain', 'body': {'data': data},
+            'headers': [{'name': 'From', 'value': sender}, {'name': 'Subject', 'value': subject},
+                        {'name': 'To', 'value': 'contact@webftl.com'},
+                        {'name': 'Message-ID', 'value': f'<{message_id}@mail>'}, *headers],
+        },
+    }
+
+
+class TestSync:
+    @pytest.fixture
+    def sent(self, gmail, lead, mailbox, admin):
+        statuses_with_triggers()
+        message = outbox.queue(outbox.create_draft(lead, subject='Your Facebook', body='Hello'), user=admin)
+        outbox.send_queue(TUESDAY_10)
+        message.refresh_from_db()
+        return message
+
+    def test_reply_is_stored_and_moves_the_lead(self, gmail, sent, lead, mailbox):
+        gmail.history_items = [{'id': 'r1', 'threadId': 't1'}, {'id': 'x1', 'threadId': 'other'}]
+        gmail.messages['r1'] = _gmail_message('r1', 't1', 'Bob <info@roof.co.uk>', 'Yes please.\n\nOn Tue Lex wrote:\n> Hello')
+        assert outbox.sync_mailbox(mailbox) == 1
+        reply = ClientMessage.objects.get(gmail_id='r1')
+        assert reply.state == ClientMessage.RECEIVED and reply.body == 'Yes please.' and reply.lead == lead
+        lead.refresh_from_db()
+        assert lead.status.name == 'Proposal sent'
+        mailbox.refresh_from_db()
+        assert mailbox.history_id == '200'
+        # Read again: nothing is stored twice.
+        assert outbox.sync_mailbox(mailbox) == 0
+
+    def test_out_of_office_does_not_move_the_lead(self, gmail, sent, lead, mailbox):
+        gmail.history_items = [{'id': 'r1', 'threadId': 't1'}]
+        gmail.messages['r1'] = _gmail_message(
+            'r1', 't1', 'info@roof.co.uk', 'Away until Monday', subject='Automatic reply: Your Facebook',
+            headers=[{'name': 'Auto-Submitted', 'value': 'auto-replied'}],
+        )
+        outbox.sync_mailbox(mailbox)
+        assert ClientMessage.objects.get(gmail_id='r1').is_auto_reply
+        lead.refresh_from_db()
+        assert lead.status.name == 'Contacted'
+
+    def test_bounce_fails_the_email_and_blocks_the_address(self, gmail, sent, lead, mailbox):
+        gmail.history_items = [{'id': 'b1', 'threadId': 't1'}]
+        gmail.messages['b1'] = _gmail_message('b1', 't1', 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>',
+                                              'Address not found', subject='Delivery Status Notification')
+        outbox.sync_mailbox(mailbox)
+        sent.refresh_from_db()
+        assert sent.state == ClientMessage.FAILED
+        assert imports.blocked_entry('info@roof.co.uk', 'roof.co.uk') is not None
+
+    def test_answer_from_gmail_itself_is_logged_as_sent(self, gmail, sent, lead, mailbox):
+        gmail.history_items = [{'id': 'o1', 'threadId': 't1'}]
+        gmail.messages['o1'] = _gmail_message('o1', 't1', 'contact@webftl.com', 'Following up', labels=['SENT'])
+        outbox.sync_mailbox(mailbox)
+        assert ClientMessage.objects.get(gmail_id='o1').state == ClientMessage.SENT
+
+    def test_reply_goes_in_the_same_thread(self, gmail, sent, lead, admin):
+        message = outbox.reply(lead, user=admin, body='Thanks!')
+        mime, thread = gmail.sent[-1]
+        assert thread == 't1' and mime['Subject'] == 'Re: Your Facebook'
+        assert mime['In-Reply-To'] == sent.message_id_header
+        assert message.state == ClientMessage.SENT
+
+    def test_expired_history_starts_again(self, gmail, mailbox, monkeypatch):
+        def gone(start):
+            raise GmailError('gone', status=404)
+        monkeypatch.setattr(gmail, 'history', gone)
+        assert outbox.sync_mailbox(mailbox) == 0
+        mailbox.refresh_from_db()
+        assert mailbox.history_id == '100'
+
+    def test_command_runs(self, gmail, mailbox):
+        call_command('run_mailboxes')
+
+
+class TestMailboxSettings:
+    def test_pages_for_admins(self, client, admin, mailbox):
+        client.force_login(admin)
+        page = client.get(reverse('settings_mailboxes'))
+        assert page.status_code == 200 and b'contact@webftl.com' in page.content
+        assert client.get(reverse('settings_sending')).status_code == 200
+
+    def test_connect_needs_google_settings(self, client, admin, settings):
+        settings.GOOGLE_OAUTH_CLIENT_ID = ''
+        client.force_login(admin)
+        assert client.post(reverse('mailbox_connect')).status_code == 400
+
+    def test_connect_and_callback(self, client, admin, settings, monkeypatch):
+        settings.GOOGLE_OAUTH_CLIENT_ID = 'id'
+        settings.GOOGLE_OAUTH_CLIENT_SECRET = 'secret'
+        client.force_login(admin)
+        response = client.post(reverse('mailbox_connect'))
+        assert response.status_code == 302 and 'gmail.modify' in response['Location']
+        state = client.session['gmail_oauth_state']
+
+        from apps.crm import gmail as gmail_module
+
+        monkeypatch.setattr(gmail_module, 'exchange_code', lambda code, uri: {'access_token': 'a', 'refresh_token': 'r'})
+
+        class Profile(FakeGmail):
+            def profile(self):
+                return {'emailAddress': 'Contact@webftl.com', 'historyId': '9'}
+
+            def ensure_label(self):
+                return 'L9'
+
+        monkeypatch.setattr(gmail_module, 'Gmail', Profile)
+        assert client.get(reverse('mailbox_callback'), {'state': 'wrong', 'code': 'c'}).status_code == 400
+        client.post(reverse('mailbox_connect'))
+        state = client.session['gmail_oauth_state']
+        response = client.get(reverse('mailbox_callback'), {'state': state, 'code': 'c'})
+        assert response.status_code == 302
+        mailbox = Mailbox.objects.get()
+        assert mailbox.email == 'contact@webftl.com' and mailbox.is_default and mailbox.label_id == 'L9'
+        assert mailbox.refresh_token == 'r'
+
+    def test_disconnect_puts_queued_back_to_draft(self, client, admin, mailbox, lead, monkeypatch):
+        from apps.crm import gmail as gmail_module
+
+        monkeypatch.setattr(gmail_module, 'revoke', lambda token: None)
+        message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        client.force_login(admin)
+        client.post(reverse('mailbox_disconnect', args=[mailbox.pk]))
+        message.refresh_from_db()
+        assert message.state == ClientMessage.DRAFT and not Mailbox.objects.exists()
+
+    def test_sending_settings_save(self, client, admin):
+        client.force_login(admin)
+        response = client.post(reverse('settings_sending'), {
+            'days': ['0', '2'], 'send_start': '08:30', 'send_end': '12:00', 'send_timezone': 'Europe/Bucharest',
+            'daily_send_limit': 15, 'send_gap_min': 2, 'send_gap_max': 5,
+        })
+        assert response.status_code == 302, response.content.decode()[:2000]
+        company = Company.load()
+        assert company.send_days == '0,2' and company.send_timezone == 'Europe/Bucharest'

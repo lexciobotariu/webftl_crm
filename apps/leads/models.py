@@ -27,7 +27,14 @@ class LeadStatus(models.Model):
 
     # Something that moves a lead here by itself. Each happens in one status at most.
     IMPORTED = 'imported'
-    TRIGGER_CHOICES = [('', 'Nothing'), (IMPORTED, 'New leads from apps start here')]
+    SENT = 'sent'
+    REPLIED = 'replied'
+    TRIGGER_CHOICES = [
+        ('', 'Nothing'),
+        (IMPORTED, 'New leads from apps start here'),
+        (SENT, 'Moves here when the first email is sent'),
+        (REPLIED, 'Moves here when they reply'),
+    ]
 
     name = models.CharField(max_length=50)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=OPEN)
@@ -54,6 +61,10 @@ class LeadStatus(models.Model):
     @classmethod
     def first_of(cls, kind):
         return cls.objects.filter(kind=kind).first()
+
+    @classmethod
+    def for_trigger(cls, trigger):
+        return cls.objects.filter(trigger=trigger, kind=cls.OPEN).first()
 
     @classmethod
     def for_imports(cls):
@@ -141,6 +152,10 @@ class Lead(models.Model):
     do_not_contact = models.BooleanField(default=False, db_default=False)
     do_not_contact_reason = models.CharField(max_length=255, blank=True)
     do_not_contact_at = models.DateTimeField(null=True, blank=True)
+    # The mailbox its emails go out from; empty means the default one.
+    send_from = models.ForeignKey(
+        'crm.Mailbox', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads',
+    )
     # Set by "Convert to client". The lead stays, so the history of the sale does too.
     client = models.ForeignKey(
         'clients.Client', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads',
@@ -176,6 +191,21 @@ class Lead(models.Model):
     @property
     def is_converted(self):
         return self.client_id is not None
+
+    def move_on(self, trigger):
+        """Move to the status set for ``trigger`` (sent, replied), only forward and only while open."""
+        target = LeadStatus.for_trigger(trigger)
+        if target is None or self.is_converted or not self.status.is_open or target.pk == self.status_id:
+            return False
+        if (target.position, target.pk) < (self.status.position, self.status.pk):
+            return False
+        self.status = target
+        self.save(update_fields=['status', 'updated_at'])
+        return True
+
+    @property
+    def open_draft(self):
+        return self.messages.filter(state='draft').order_by('-pk').first()
 
     @property
     def follow_up_state(self):

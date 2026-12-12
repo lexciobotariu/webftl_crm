@@ -43,7 +43,7 @@ class TestImport:
     def test_creates_the_lead(self, admin):
         result = imports.import_lead(admin, ROOF)
         lead = Lead.objects.get(pk=result['lead_id'])
-        assert result == {'lead_id': lead.pk, 'created': True, 'status': 'New', 'skipped': None}
+        assert result == {'lead_id': lead.pk, 'created': True, 'status': 'New', 'skipped': None, 'draft_id': None}
         assert lead.description == ROOF['about']
         assert lead.source.name == 'Social audit'
         assert [label.name for label in lead.labels.all()] == ['Tier 3']
@@ -91,7 +91,7 @@ class TestImport:
     def test_skips_existing_client(self, admin):
         ClientFactory(email='accounts@roof.co.uk')
         assert imports.import_lead(admin, ROOF) == {
-            'lead_id': None, 'created': False, 'status': None, 'skipped': 'existing_client',
+            'lead_id': None, 'created': False, 'status': None, 'skipped': 'existing_client', 'draft_id': None,
         }
         assert not Lead.objects.exists()
 

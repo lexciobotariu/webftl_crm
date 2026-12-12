@@ -20,7 +20,8 @@ The app connects like any MCP agent (OAuth 2.1 with PKCE, dynamic client registr
   "address": "Hull HU1 1AA",
   "source": "Social audit",
   "labels": ["Tier 3"],
-  "about": "Facebook gets the occasional post; no Instagram, TikTok or X. Last Google review four months ago."
+  "about": "Facebook gets the occasional post; no Instagram, TikTok or X. Last Google review four months ago.",
+  "draft": {"subject": "Your Facebook page", "body": "Hi Bob,\n\n..."}
 }
 ```
 
@@ -29,7 +30,7 @@ Only `name` is required. Any other field is refused (400), so app-specific data 
 Answer (201 when created, 200 otherwise):
 
 ```json
-{"lead_id": 123, "created": true, "status": "New", "skipped": null, "url": "https://crm-v2.webftl.com/leads/123/"}
+{"lead_id": 123, "created": true, "status": "New", "skipped": null, "draft_id": 456, "url": "https://crm-v2.webftl.com/leads/123/"}
 ```
 
 Rules:
@@ -37,4 +38,5 @@ Rules:
 - On an existing lead: empty fields are filled in, labels are added, the status never changes, and About is never overwritten: a different `about` is added as a note (once).
 - `skipped` is set and nothing changes when the address or domain is on Settings > Do not contact (`"blocked"`), the lead is marked Do not contact (`"do_not_contact"`), or the company is already a client (`"existing_client"`).
 - New leads start in the status chosen under Settings > Lead statuses > Automatically, else the first Open status. Unknown labels and sources are created.
+- `draft` (optional, `{subject, body}`, plain text, no signature) becomes the lead's first email, as a draft that the team reviews on the lead page and then queues. It is never sent by the import. It is kept only when the lead has an email and nothing was written to it before (no draft, queued, sent or skipped email); otherwise `draft_id` is null. MCP: `create_lead` takes `draft_subject` and `draft_body`, and `save_lead_draft` writes or replaces the draft later.
 - Errors: 400 `{"error": "..."}` for bad data, 401 without a valid token, 403 without the Leads scope or the Leads module, 429 over 120 requests a minute (wait for `Retry-After`).

@@ -9,8 +9,11 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.clients.models import ClientMessage
+from apps.crm import outbox
 from apps.leads import imports, services
 from apps.leads.models import LeadNote, LeadStatus
+from apps.tasks.sources import current_name
 
 from .tools import Param, Tool, ToolError
 
@@ -63,6 +66,13 @@ def lead_summary(request, lead):
     }
 
 
+def _draft(lead):
+    draft = lead.messages.filter(state=ClientMessage.DRAFT).first()
+    if draft is None:
+        return None
+    return {'id': draft.pk, 'subject': draft.subject, 'body': draft.body, 'to': draft.recipients}
+
+
 def lead_details(request, lead):
     data = lead_summary(request, lead)
     data.update({
@@ -79,14 +89,19 @@ def lead_details(request, lead):
             }
             for note in lead.lead_notes.select_related('author')[:10]
         ],
+        'draft': _draft(lead),
         'emails': [
             {
-                'at': timezone.localtime(message.created_at).isoformat(timespec='minutes'),
+                'at': timezone.localtime(message.sent_at or message.created_at).isoformat(timespec='minutes'),
+                'direction': 'in' if message.is_received else 'out',
+                'state': message.state or 'sent',
                 'subject': message.subject,
                 'to': message.recipients,
+                'from': message.sender or None,
+                'text': message.body[:2000] if message.is_received else None,
                 'failed': message.failed,
             }
-            for message in lead.messages.filter(kind='email')[:10]
+            for message in lead.messages.filter(kind='email').exclude(state=ClientMessage.DRAFT)[:10]
         ],
         'created_at': timezone.localtime(lead.created_at).isoformat(timespec='minutes'),
     })
@@ -117,7 +132,16 @@ def get_lead(request, user, lead):
     return lead_details(request, _lead(user, lead))
 
 
-def create_lead(request, user, **data):
+def _draft_arg(subject, body):
+    if subject is None and body is None:
+        return None
+    return {'subject': subject or '', 'body': body or ''}
+
+
+def create_lead(request, user, draft_subject=None, draft_body=None, **data):
+    draft = _draft_arg(draft_subject, draft_body)
+    if draft is not None:
+        data['draft'] = draft
     try:
         result = imports.import_lead(user, data)
     except PermissionDenied as error:
@@ -151,6 +175,29 @@ def update_lead(request, user, lead, labels=None, **changes):
     if labels is not None:
         lead.labels.set(imports._labels([name.strip()[:50] for name in labels if name.strip()]))
     return lead_details(request, lead)
+
+
+def save_lead_draft(request, user, lead, subject, body):
+    lead = _lead(user, lead)
+    if lead.do_not_contact:
+        raise ToolError('This lead is marked Do not contact.')
+    if not lead.email:
+        raise ToolError('The lead has no email address. Add one with update_lead first.')
+    if not subject.strip() or not body.strip():
+        raise ToolError('Write a subject and a message.')
+    draft = lead.messages.filter(state=ClientMessage.DRAFT).first()
+    try:
+        if draft is None:
+            draft = outbox.create_draft(lead, subject=subject, body=body, user=user, via=_via(request))
+        else:
+            outbox.update_draft(draft, subject=subject, body=body)
+    except ValidationError as error:
+        raise ToolError(error.messages[0]) from None
+    return {'lead': lead.pk, 'draft': _draft(lead), 'url': _url(request, lead)}
+
+
+def _via(request):
+    return current_name() or 'an app'
 
 
 def move_lead(request, user, lead, status):
@@ -204,7 +251,8 @@ LEAD_TOOLS = [
     ),
     Tool(
         'get_lead', 'Get a lead',
-        'Everything about one lead: contact details, About, labels, status, latest notes and emails sent.',
+        'Everything about one lead: contact details, About, labels, status, latest notes, the email draft, '
+        'and the latest emails sent and replies received.',
         (LEADS_READ,), get_lead, read_only=True, params={'lead': LEAD},
     ),
     Tool(
@@ -221,6 +269,8 @@ LEAD_TOOLS = [
             'about': ABOUT,
             'source': Param('string', 'Where it came from, like "Social audit".'),
             'labels': Param('string[]', 'Label names, like ["Tier 1"].'),
+            'draft_subject': Param('string', 'Subject of the first email, kept as a draft for the team to review.'),
+            'draft_body': Param('string', 'Text of the first email (plain text). Never sent from here.'),
         },
     ),
     Tool(
@@ -235,6 +285,17 @@ LEAD_TOOLS = [
             **_LEAD_FIELDS,
             'next_follow_up': Param('date', 'YYYY-MM-DD.', nullable=True),
             'labels': Param('string[]', 'All the labels it should have.'),
+        },
+    ),
+    Tool(
+        'save_lead_draft', 'Write the email draft for a lead',
+        'Write or replace the email draft of a lead. It is only a draft: the team reviews it in the app '
+        'and decides to send it. Nothing is ever sent from here.',
+        (LEADS_WRITE,), save_lead_draft, idempotent=True,
+        params={
+            'lead': LEAD,
+            'subject': Param('string', 'Subject line.', required=True),
+            'body': Param('string', 'The message, plain text, without signature.', required=True),
         },
     ),
     Tool(

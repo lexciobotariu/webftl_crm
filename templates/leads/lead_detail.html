@@ -37,6 +37,11 @@
                 <button hx-get="{% url 'lead_edit' lead.pk %}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="{{ btn }}">
                     <i data-lucide="pencil" class="w-3.5 h-3.5"></i>Edit
                 </button>
+                {% if not draft and lead.email and not lead.do_not_contact and not lead.is_converted %}
+                <button hx-post="{% url 'lead_email_new' lead.pk %}" class="{{ btn }}">
+                    <i data-lucide="mail-plus" class="w-3.5 h-3.5"></i>Write email
+                </button>
+                {% endif %}
                 {% if can_estimate %}
                 <button hx-get="{% url 'estimate_create' %}?lead={{ lead.pk }}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="{{ btn }}">
                     <i data-lucide="file-text" class="w-3.5 h-3.5"></i>New estimate
@@ -57,6 +62,15 @@
         </div>
     </div>
 
+    {% if review_count %}
+    <div {% if draft %}id="lead-review"{% endif %} class="flex-shrink-0 px-4 py-2 border-b border-border-subtle flex items-center gap-3 text-xs text-zinc-500"
+         data-review-prev="{% if review_prev %}{% url 'lead_detail' review_prev %}{% endif %}" data-review-next="{% if review_next %}{% url 'lead_detail' review_next %}{% endif %}">
+        {% if review_prev %}<a href="{% url 'lead_detail' review_prev %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Previous draft (K)">← K</a>{% endif %}
+        <span>{% if review_position %}Draft <span class="text-zinc-200">{{ review_position }} of {{ review_count }}</span> to review{% else %}<a href="{% url 'lead_list' %}?view=list&amp;email=draft" class="hover:text-zinc-200">{{ review_count }} draft{{ review_count|pluralize }} to review</a>{% endif %}</span>
+        {% if review_next %}<a href="{% url 'lead_detail' review_next %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Next draft (J)">J →</a>{% endif %}
+        {% if sending_mailbox %}<span class="ml-auto">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next send window {{ next_window|date:"D H:i" }} ({{ company.send_timezone }}){% endif %}</span>{% endif %}
+    </div>
+    {% endif %}
     <div class="flex-1 overflow-y-auto p-6">
         {% if lead.is_converted %}
         <p class="mb-4 text-sm text-zinc-400 flex items-center gap-1.5">
@@ -84,6 +98,7 @@
                     <div class="pt-2 mt-2 border-t border-border-subtle"></div>
                     <div class="{{ row }}"><span class="{{ key }}">Value</span><span class="text-zinc-200 tabular-nums">{% if lead.value is not None %}{% client_money lead lead.value %}{% else %}<span class="text-zinc-500">Not set</span>{% endif %}</span></div>
                     {% if lead.labels.all %}<div class="{{ row }}"><span class="{{ key }}">Labels</span><span class="flex items-center gap-1 flex-wrap justify-end">{% for label in lead.labels.all %}<span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded bg-elevated border border-border-subtle text-zinc-300">{% include "leads/partials/status_dot.html" with status=label %}{{ label.name }}</span>{% endfor %}</span></div>{% endif %}
+                    {% if mailboxes|length > 1 or lead.send_from %}<div class="{{ row }}"><span class="{{ key }}">Send from</span><span class="text-zinc-200 break-all text-right">{% firstof lead.send_from.email sending_mailbox.email %}</span></div>{% endif %}
                     <div class="{{ row }}"><span class="{{ key }}">Source</span><span class="text-zinc-200">{{ lead.source.name|default:"Unknown" }}</span></div>
                     <div class="{{ row }}"><span class="{{ key }}">Assignee</span><span class="text-zinc-200">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% else %}<span class="text-zinc-500">Nobody</span>{% endif %}</span></div>
                     <div class="{{ row }}"><span class="{{ key }}">Next follow-up</span><span>{% if lead.next_follow_up %}{% include "leads/partials/follow_up.html" %}{% else %}<span class="text-zinc-500">None</span>{% endif %}</span></div>
@@ -104,6 +119,7 @@
             </div>
 
             <div class="xl:col-span-2 space-y-6">
+                {% if draft %}{% include "leads/partials/draft.html" %}{% endif %}
                 {% if can_see_estimates %}
                 <section class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Estimates">
                     <div class="px-4 py-2 border-b border-border-subtle bg-panel/80 flex items-center justify-between">
@@ -133,28 +149,24 @@
 
                 {% include "leads/partials/notes.html" %}
 
-                <section class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Emails and answers">
-                    <div class="px-4 py-2 border-b border-border-subtle bg-panel/80"><h2 class="text-sm font-medium text-zinc-100">Emails and answers</h2></div>
-                    {% if sent_messages %}
-                    <ul class="divide-y divide-border-subtle">
-                        {% for message in sent_messages %}
-                        <li class="px-4 py-3 flex items-start justify-between gap-4 text-sm">
-                            <div class="min-w-0">
-                                <div class="text-zinc-200">{% if message.kind == 'email' %}<i data-lucide="mail" class="w-3.5 h-3.5 inline text-zinc-500 mr-1"></i>{% else %}<i data-lucide="check-circle" class="w-3.5 h-3.5 inline text-zinc-500 mr-1"></i>{% endif %}{{ message.subject }}</div>
-                                <div class="text-xs text-zinc-500">{% if message.recipients %}To {{ message.recipients }}{% else %}{{ message.body }}{% endif %}{% if message.author %} · by {% firstof message.author.name message.author.email %}{% endif %}</div>
-                                {% if message.failed %}<div class="text-xs text-error mt-1">Not sent: {{ message.error }}</div>{% endif %}
-                            </div>
-                            <span class="text-xs {% if message.failed %}text-error{% else %}text-zinc-500{% endif %} flex-shrink-0">{{ message.created_at|date:"j M Y H:i" }}</span>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                    {% else %}
-                    <p class="px-4 py-5 text-sm text-zinc-500">Nothing sent yet. Emails of this lead's estimates show here.</p>
-                    {% endif %}
-                </section>
+                {% include "leads/partials/emails.html" %}
             </div>
         </div>
     </div>
 </div>
 {% endwith %}
+{% if review_count %}
+<script>
+    // J / K: next or previous lead with a draft to review (not while typing).
+    document.addEventListener('keydown', (event) => {
+        if (event.ctrlKey || event.metaKey || event.altKey || window.isShortcutsOpen?.()) return;
+        const target = event.target;
+        if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+        const bar = document.querySelector('[data-review-next]');
+        if (!bar) return;
+        const url = event.key === 'j' ? bar.dataset.reviewNext : event.key === 'k' ? bar.dataset.reviewPrev : '';
+        if (url) { event.preventDefault(); window.location = url; }
+    });
+</script>
+{% endif %}
 {% endblock %}

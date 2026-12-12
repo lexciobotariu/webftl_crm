@@ -1,0 +1,116 @@
+"""The lead page's email card: write, autosave, queue, skip, do not contact, reply; review order; import draft."""
+import json
+
+import pytest
+from django.urls import reverse
+
+from apps.accounts.factories import AdminUserFactory
+from apps.clients.models import ClientMessage
+from apps.crm import outbox
+from apps.crm.models import Mailbox
+from apps.leads import imports
+from apps.leads.factories import LeadFactory, status
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def admin():
+    status()
+    return AdminUserFactory()
+
+
+@pytest.fixture
+def mailbox():
+    return Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', is_default=True)
+
+
+@pytest.fixture
+def signed_in(client, admin):
+    client.force_login(admin)
+    return client
+
+
+def _draft(lead, **kwargs):
+    return outbox.create_draft(lead, subject=kwargs.get('subject', 'Hi'), body=kwargs.get('body', 'Hello'))
+
+
+class TestLeadPage:
+    def test_write_email_opens_one_draft(self, signed_in, mailbox):
+        lead = LeadFactory(email='info@roof.co.uk')
+        signed_in.post(reverse('lead_email_new', args=[lead.pk]))
+        signed_in.post(reverse('lead_email_new', args=[lead.pk]))
+        assert lead.messages.filter(state=ClientMessage.DRAFT).count() == 1
+        page = signed_in.get(reverse('lead_detail', args=[lead.pk]))
+        assert page.status_code == 200 and b'lead-draft' in page.content
+
+    def test_autosave(self, signed_in, mailbox):
+        lead = LeadFactory()
+        draft = _draft(lead)
+        response = signed_in.post(reverse('lead_email_save', args=[lead.pk, draft.pk]), {'subject': 'New', 'body': 'Text'})
+        assert response.status_code == 200
+        draft.refresh_from_db()
+        assert (draft.subject, draft.body) == ('New', 'Text')
+
+    def test_queue_goes_to_the_next_lead_to_review(self, signed_in, mailbox):
+        first, second = LeadFactory(), LeadFactory()
+        draft = _draft(first)
+        _draft(second)
+        response = signed_in.post(reverse('lead_email_action', args=[first.pk, draft.pk, 'first']), {'subject': 'Edited'})
+        assert response.status_code in (200, 204, 302)
+        target = response.get('HX-Location') or response.get('HX-Redirect') or response.get('Location')
+        assert reverse('lead_detail', args=[second.pk]) in target
+        assert json.loads(response['HX-Trigger'])['infoToast']['message'].startswith('Queued')
+        draft.refresh_from_db()
+        assert draft.state == ClientMessage.QUEUED and draft.send_first and draft.subject == 'Edited'
+
+    def test_do_not_contact_skips_and_flags(self, signed_in, mailbox):
+        lead = LeadFactory(email='info@roof.co.uk')
+        draft = _draft(lead)
+        signed_in.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'block']))
+        lead.refresh_from_db()
+        draft.refresh_from_db()
+        assert lead.do_not_contact and draft.state == ClientMessage.SKIPPED
+        assert imports.blocked_entry('info@roof.co.uk', 'roof.co.uk') is not None
+
+    def test_queue_refused_shows_why(self, signed_in):
+        lead = LeadFactory()
+        draft = _draft(lead)
+        response = signed_in.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'queue']))
+        assert response.status_code == 400 and b'mailbox' in response.content
+
+    def test_unread_filter_and_badge(self, signed_in, mailbox):
+        lead = LeadFactory()
+        ClientMessage.objects.create(
+            lead=lead, kind=ClientMessage.EMAIL, state=ClientMessage.RECEIVED, subject='Re: Hi', body='Yes',
+            sender='bob@roof.co.uk', mailbox=mailbox,
+        )
+        listing = signed_in.get(reverse('lead_list'), {'email': 'unread'})
+        assert lead.name.encode() in listing.content
+        signed_in.get(reverse('lead_detail', args=[lead.pk]))
+        assert not ClientMessage.objects.filter(state=ClientMessage.RECEIVED, read_at__isnull=True).exists()
+
+    def test_settings_pages_render(self, signed_in, mailbox):
+        assert signed_in.get(reverse('settings_mailboxes')).status_code == 200
+
+
+class TestImportDraft:
+    def test_import_adds_a_draft_once(self, admin, mailbox):
+        data = {'name': 'Roof Ltd', 'email': 'info@roof.co.uk', 'draft': {'subject': 'Your Facebook', 'body': 'Hello'}}
+        result = imports.import_lead(admin, data)
+        draft = ClientMessage.objects.get(pk=result['draft_id'])
+        assert draft.state == ClientMessage.DRAFT and draft.subject == 'Your Facebook'
+        again = imports.import_lead(admin, data)
+        assert again['draft_id'] is None
+        assert ClientMessage.objects.filter(lead_id=result['lead_id']).count() == 1
+
+    def test_no_draft_without_email(self, admin):
+        result = imports.import_lead(admin, {'name': 'X', 'website': 'x.com', 'draft': {'subject': 'a', 'body': 'b'}})
+        assert result['draft_id'] is None
+
+    @pytest.mark.parametrize('draft', ['text', {'subject': 'a'}, {'subject': 'a', 'body': 'b', 'to': 'c'}])
+    def test_bad_draft_is_refused(self, admin, draft):
+        from django.core.exceptions import ValidationError
+
+        with pytest.raises(ValidationError):
+            imports.import_lead(admin, {'name': 'X', 'email': 'a@x.com', 'draft': draft})

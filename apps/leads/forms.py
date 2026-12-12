@@ -28,7 +28,7 @@ class LeadForm(forms.ModelForm):
         fields = [
             'name', 'contact_name', 'email', 'phone', 'website', 'address', 'tax_id', 'currency',
             'status', 'source', 'assignee', 'value', 'next_follow_up', 'labels', 'description', 'lost_reason',
-            'do_not_contact', 'do_not_contact_reason',
+            'do_not_contact', 'do_not_contact_reason', 'send_from',
         ]
         labels = {
             'name': 'Company or name',
@@ -40,6 +40,7 @@ class LeadForm(forms.ModelForm):
             'lost_reason': 'Why it was lost',
             'do_not_contact': 'Do not contact',
             'do_not_contact_reason': 'Why not',
+            'send_from': 'Send from',
         }
         help_texts = {
             'do_not_contact': 'Their email also goes on the do-not-contact list, so apps cannot import it again.',
@@ -72,6 +73,10 @@ class LeadForm(forms.ModelForm):
         self.fields['assignee'].empty_label = 'Nobody'
         self.fields['assignee'].label_from_instance = lambda user: user.name or user.email
         self.fields['value'].widget.attrs.update(min='0', step='0.01')
+        from apps.crm.models import Mailbox
+
+        self.fields['send_from'].queryset = Mailbox.objects.all()
+        self.fields['send_from'].empty_label = 'The default mailbox'
         self.fields['labels'].queryset = LeadLabel.objects.all()
         self.fields['labels'].help_text = '' if LeadLabel.objects.exists() else 'Add labels in Settings > Lead labels.'
         if not self.instance.pk and not self.is_bound:

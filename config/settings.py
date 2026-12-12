@@ -255,6 +255,11 @@ OAUTH2_PROVIDER = {
 }
 # Any MCP client may register itself (True), or only Claude, loopback and MCP_EXTRA_REDIRECT_URIS (False).
 MCP_PUBLIC_REGISTRATION = env_value('MCP_PUBLIC_REGISTRATION', 'True') != 'False'
+
+# Google OAuth client for Settings > Mailboxes (Gmail API). Without them the
+# Connect Google button explains what to set.
+GOOGLE_OAUTH_CLIENT_ID = env_value('GOOGLE_OAUTH_CLIENT_ID')
+GOOGLE_OAUTH_CLIENT_SECRET = env_value('GOOGLE_OAUTH_CLIENT_SECRET')
 # Other MCP clients' callback addresses, comma-separated (Claude's are built in).
 MCP_EXTRA_REDIRECT_URIS = [u.strip() for u in env_value('MCP_EXTRA_REDIRECT_URIS').split(',') if u.strip()]
 

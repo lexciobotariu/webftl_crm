@@ -32,7 +32,7 @@
             {% include "leads/partials/_field.html" with field=form.assignee %}
             {% include "leads/partials/_field.html" with field=form.value %}
             {% include "leads/partials/_field.html" with field=form.next_follow_up %}
-            <div></div>
+            {% if form.send_from.field.queryset %}{% include "leads/partials/_field.html" with field=form.send_from %}{% else %}<div></div>{% endif %}
             <div class="col-span-2">
                 <span class="block text-xs uppercase tracking-wide text-zinc-500 mb-1.5">{{ form.labels.label }}</span>
                 <div class="flex flex-wrap gap-x-4 gap-y-1.5">

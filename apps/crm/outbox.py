@@ -1,0 +1,472 @@
+"""Emails to leads from a connected Gmail mailbox: drafts, the send queue, replies.
+
+A draft (``ClientMessage`` in state draft) is reviewed on the lead's page and
+then queued. ``run`` (the ``run_mailboxes`` command, every two minutes) sends
+the queue inside the Settings > Sending window, one email per mailbox at a
+time with a random gap, up to the daily limit, and reads new mail in the
+threads the CRM started: replies, out-of-office answers and bounces.
+"""
+import base64
+import datetime
+import html
+import random
+import re
+from email.message import EmailMessage
+from email.utils import getaddresses, make_msgid, parseaddr
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.clients.models import ClientMessage
+
+from .gmail import Gmail, GmailError
+from .models import Company, Mailbox
+
+OUTREACH_STATES = (ClientMessage.DRAFT, ClientMessage.QUEUED, ClientMessage.SENT, ClientMessage.RECEIVED)
+QUOTE_START = re.compile(r'^(On .+ wrote:|-----\s*Original Message\s*-----|From: .+)$', re.IGNORECASE)
+
+
+# --- Drafts --------------------------------------------------------------------
+
+
+def lead_mailbox(lead):
+    return lead.send_from or Mailbox.default()
+
+
+def create_draft(lead, *, subject, body, user=None, via=''):
+    """A new draft to the lead. Refused when one is open already."""
+    if lead.messages.filter(state=ClientMessage.DRAFT).exists():
+        raise ValidationError('This lead has a draft already.')
+    return ClientMessage.objects.create(
+        lead=lead, client=lead.client, kind=ClientMessage.EMAIL, state=ClientMessage.DRAFT,
+        subject=subject.strip()[:255], body=body.strip(), recipients=lead.email,
+        author=user, created_via=via[:100], mailbox=lead_mailbox(lead),
+    )
+
+
+def update_draft(message, *, subject=None, body=None, recipients=None, mailbox=None):
+    if message.state != ClientMessage.DRAFT:
+        raise ValidationError('Only a draft can be changed.')
+    fields = []
+    for name, value in (('subject', subject), ('body', body), ('recipients', recipients)):
+        if value is not None:
+            setattr(message, name, value.strip()[:255] if name != 'body' else value.strip())
+            fields.append(name)
+    if mailbox is not None:
+        message.mailbox = mailbox
+        fields.append('mailbox')
+    message.save(update_fields=[*fields, 'updated_at'])
+    return message
+
+
+def _check_sendable(message, lead):
+    from apps.leads.imports import blocked_entry, email_domain
+
+    if not message.subject.strip() or not message.body.strip():
+        raise ValidationError('Write a subject and a message first.')
+    addresses = [address for _name, address in getaddresses([message.recipients]) if address]
+    if not addresses:
+        raise ValidationError('The lead has no email address.')
+    if lead is not None and lead.do_not_contact:
+        raise ValidationError('This lead is marked Do not contact.')
+    for address in addresses:
+        if blocked_entry(address, email_domain(address)):
+            raise ValidationError(f'{address} is on the Do not contact list.')
+    if (message.mailbox or (lead and lead_mailbox(lead))) is None:
+        raise ValidationError('Connect a mailbox in Settings > Mailboxes first.')
+
+
+def queue(message, *, user, first=False):
+    """Put a draft in the send queue (``first``: at the front)."""
+    if message.state != ClientMessage.DRAFT:
+        raise ValidationError('Only a draft can be queued.')
+    _check_sendable(message, message.lead)
+    message.state = ClientMessage.QUEUED
+    message.queued_at = timezone.now()
+    message.send_first = first
+    message.author = message.author or user
+    message.mailbox = message.mailbox or lead_mailbox(message.lead)
+    message.save(update_fields=['state', 'queued_at', 'send_first', 'author', 'mailbox', 'updated_at'])
+    return message
+
+
+def skip(message):
+    if message.state not in (ClientMessage.DRAFT, ClientMessage.QUEUED):
+        raise ValidationError('Only a draft or a queued email can be skipped.')
+    message.state = ClientMessage.SKIPPED
+    message.save(update_fields=['state', 'updated_at'])
+    return message
+
+
+def unqueue(message):
+    """Back to draft, while it has not gone out."""
+    if message.state != ClientMessage.QUEUED:
+        raise ValidationError('It is not in the queue.')
+    message.state = ClientMessage.DRAFT
+    message.send_first = False
+    message.save(update_fields=['state', 'send_first', 'updated_at'])
+    return message
+
+
+# --- Sending -------------------------------------------------------------------
+
+
+def _thread_of(lead):
+    """The Gmail thread of the lead's latest email, to answer in it."""
+    if lead is None:
+        return None
+    return (
+        lead.messages.exclude(gmail_thread_id='').filter(state__in=(ClientMessage.SENT, ClientMessage.RECEIVED))
+        .order_by('-pk').first()
+    )
+
+
+def build_mime(message, mailbox, previous=None):
+    company = Company.load()
+    mime = EmailMessage()
+    mime['From'] = mailbox.sender
+    mime['To'] = message.recipients
+    mime['Subject'] = message.subject
+    domain = mailbox.email.rsplit('@', 1)[-1]
+    mime['Message-ID'] = message.message_id_header or make_msgid(domain=domain)
+    mime['List-Unsubscribe'] = f'<mailto:{mailbox.email}?subject=unsubscribe>'
+    if previous is not None:
+        reference = previous.message_id_header
+        if reference:
+            mime['In-Reply-To'] = reference
+            mime['References'] = reference
+    body = message.body
+    if company.legal_name and company.legal_name not in body:
+        # The sender's company, as the law asks of business email.
+        body = f'{body}\n\n--\n{company.legal_name}' + (f', {" ".join(company.address.split())}' if company.address else '')
+    mime.set_content(body)
+    return mime
+
+
+def send_now(message, gmail=None):
+    """Send ``message`` (queued, or a reply) through its mailbox. Returns it; raises GmailError."""
+    mailbox = message.mailbox or lead_mailbox(message.lead)
+    if mailbox is None:
+        raise GmailError('No mailbox connected.')
+    gmail = gmail or Gmail(mailbox)
+    previous = _thread_of(message.lead)
+    mime = build_mime(message, mailbox, previous)
+    result = gmail.send(bytes(mime), previous.gmail_thread_id if previous else '')
+    try:
+        gmail.add_label(result['id'], mailbox.label_id)
+    except GmailError:
+        pass  # the label is a convenience; the email went out
+    message.mailbox = mailbox
+    message.state = ClientMessage.SENT
+    message.sent_at = timezone.now()
+    message.gmail_id = result.get('id', '')
+    message.gmail_thread_id = result.get('threadId', '')
+    message.message_id_header = mime['Message-ID']
+    message.error = ''
+    message.save(update_fields=[
+        'mailbox', 'state', 'sent_at', 'gmail_id', 'gmail_thread_id', 'message_id_header', 'error', 'updated_at',
+    ])
+    if message.lead_id:
+        from apps.leads.models import LeadStatus
+
+        message.lead.move_on(LeadStatus.SENT)
+    return message
+
+
+def reply(lead, *, user, body, subject=''):
+    """Answer at once, in the lead's thread (not through the queue)."""
+    previous = _thread_of(lead)
+    if not subject:
+        base = previous.subject if previous else ''
+        subject = base if base.lower().startswith('re:') else f'Re: {base}'.strip()
+    to = lead.email
+    if previous is not None and previous.is_received:
+        to = parseaddr(previous.sender)[1] or to
+    message = ClientMessage(
+        lead=lead, client=lead.client, kind=ClientMessage.EMAIL, state=ClientMessage.QUEUED,
+        subject=subject[:255], body=body.strip(), recipients=to, author=user,
+        mailbox=(previous.mailbox if previous and previous.mailbox else lead_mailbox(lead)),
+    )
+    _check_sendable(message, lead)
+    message.save()
+    try:
+        return send_now(message)
+    except GmailError as error:
+        message.state = ClientMessage.FAILED
+        message.error = str(error)
+        message.save(update_fields=['state', 'error', 'updated_at'])
+        raise
+
+
+def company_zone(company):
+    try:
+        return ZoneInfo(company.send_timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo('UTC')
+
+
+def in_window(company, now=None):
+    local = (now or timezone.now()).astimezone(company_zone(company))
+    days = {int(day) for day in company.send_days.split(',') if day.strip().isdigit()}
+    return local.weekday() in days and company.send_start <= local.time() < company.send_end
+
+
+def next_window_start(company, now=None):
+    """When sending can next start, for the counter on the lead page."""
+    zone = company_zone(company)
+    local = (now or timezone.now()).astimezone(zone)
+    days = {int(day) for day in company.send_days.split(',') if day.strip().isdigit()}
+    if not days:
+        return None
+    for offset in range(8):
+        day = local.date() + datetime.timedelta(days=offset)
+        if day.weekday() not in days:
+            continue
+        start = datetime.datetime.combine(day, company.send_start, tzinfo=zone)
+        end = datetime.datetime.combine(day, company.send_end, tzinfo=zone)
+        if local < end:
+            return max(start, local)
+    return None
+
+
+def sent_today(mailbox, company, now=None):
+    """Queued emails sent today from ``mailbox`` (replies you write do not count)."""
+    zone = company_zone(company)
+    local = (now or timezone.now()).astimezone(zone)
+    start = datetime.datetime.combine(local.date(), datetime.time(0), tzinfo=zone)
+    return ClientMessage.objects.filter(
+        mailbox=mailbox, state=ClientMessage.SENT, sent_at__gte=start, queued_at__isnull=False,
+    ).count()
+
+
+def _next_in_queue(mailbox):
+    """The next queued email for ``mailbox``; ones with no mailbox go from the default."""
+    queued = ClientMessage.objects.filter(state=ClientMessage.QUEUED).select_related('lead', 'lead__status')
+    default = Mailbox.default()
+    if default is not None and default.pk == mailbox.pk:
+        queued = queued.filter(Q(mailbox=mailbox) | Q(mailbox__isnull=True))
+    else:
+        queued = queued.filter(mailbox=mailbox)
+    return queued.order_by('-send_first', 'queued_at', 'pk').first()
+
+
+def send_queue(now=None):
+    """Send what may go now: one email per mailbox. Returns how many went out."""
+    company = Company.load()
+    now = now or timezone.now()
+    if not in_window(company, now):
+        return 0
+    sent = 0
+    for mailbox in Mailbox.objects.all():
+        if mailbox.next_send_at and mailbox.next_send_at > now:
+            continue
+        if sent_today(mailbox, company, now) >= company.daily_send_limit:
+            continue
+        with transaction.atomic():
+            message = _next_in_queue(mailbox)
+            if message is None:
+                continue
+            message = ClientMessage.objects.select_for_update(skip_locked=True).filter(
+                pk=message.pk, state=ClientMessage.QUEUED,
+            ).first()
+            if message is None:
+                continue
+            try:
+                _check_sendable(message, message.lead)
+            except ValidationError as error:
+                message.state = ClientMessage.SKIPPED
+                message.error = error.messages[0]
+                message.save(update_fields=['state', 'error', 'updated_at'])
+                continue
+            message.mailbox = mailbox
+            try:
+                send_now(message)
+                sent += 1
+            except GmailError as error:
+                message.state = ClientMessage.FAILED
+                message.error = str(error)
+                message.save(update_fields=['state', 'error', 'mailbox', 'updated_at'])
+                mailbox.last_error = str(error)
+            low, high = sorted((company.send_gap_min, company.send_gap_max))
+            mailbox.next_send_at = now + datetime.timedelta(seconds=random.randint(low * 60, max(low, high) * 60))
+            mailbox.save(update_fields=['next_send_at', 'last_error'])
+    return sent
+
+
+# --- Reading replies -----------------------------------------------------------
+
+
+def _header(payload, name):
+    for header in payload.get('headers', []):
+        if header.get('name', '').lower() == name.lower():
+            return header.get('value', '')
+    return ''
+
+
+def _decode(data):
+    return base64.urlsafe_b64decode(data + '=' * (-len(data) % 4)).decode('utf-8', errors='replace')
+
+
+def _body_text(payload):
+    """The plain text of a Gmail message payload (HTML stripped when there is no text part)."""
+    plain, rich = [], []
+
+    def walk(part):
+        mime = part.get('mimeType', '')
+        data = part.get('body', {}).get('data')
+        if data and mime == 'text/plain':
+            plain.append(_decode(data))
+        elif data and mime == 'text/html':
+            rich.append(_decode(data))
+        for child in part.get('parts', []) or []:
+            walk(child)
+
+    walk(payload)
+    if plain:
+        return plain[0]
+    if rich:
+        text = re.sub(r'(?is)<(script|style).*?</\1>', '', rich[0])
+        text = re.sub(r'(?i)<br\s*/?>|</p>|</div>', '\n', text)
+        return html.unescape(re.sub(r'<[^>]+>', '', text))
+    return ''
+
+
+def strip_quoted(text):
+    """The new part of a reply, without the quoted email under it."""
+    lines = []
+    for line in text.replace('\r\n', '\n').split('\n'):
+        if QUOTE_START.match(line.strip()) or line.startswith('>'):
+            break
+        lines.append(line)
+    return '\n'.join(lines).strip() or text.strip()
+
+
+def _is_bounce(payload, sender):
+    address = parseaddr(sender)[1].lower()
+    return (
+        address.startswith(('mailer-daemon@', 'postmaster@'))
+        or 'report-type=delivery-status' in _header(payload, 'Content-Type').lower()
+    )
+
+
+def _is_auto_reply(payload, subject):
+    auto = _header(payload, 'Auto-Submitted').lower()
+    precedence = _header(payload, 'Precedence').lower()
+    return (
+        (auto and auto != 'no')
+        or precedence in ('auto_reply', 'bulk', 'junk')
+        or bool(_header(payload, 'X-Autoreply') or _header(payload, 'X-Autorespond'))
+        or subject.lower().startswith(('automatic reply', 'auto:', 'out of office', 'autoreply'))
+    )
+
+
+def _record(mailbox, gmail, data, known):
+    """Store one new Gmail message of a CRM thread. Returns the ClientMessage or None."""
+    from apps.leads.imports import block
+    from apps.leads.models import LeadStatus
+
+    payload = data.get('payload', {})
+    anchor = known[data['threadId']]
+    sender = _header(payload, 'From')
+    subject = _header(payload, 'Subject')
+    outgoing = 'SENT' in data.get('labelIds', []) or parseaddr(sender)[1].lower() == mailbox.email.lower()
+    received_at = timezone.now()
+    if data.get('internalDate'):
+        received_at = datetime.datetime.fromtimestamp(int(data['internalDate']) / 1000, tz=datetime.UTC)
+    message = ClientMessage(
+        lead=anchor.lead, client=anchor.client, kind=ClientMessage.EMAIL, mailbox=mailbox,
+        subject=subject[:255], body=strip_quoted(_body_text(payload)), sender=sender[:255],
+        recipients=_header(payload, 'To')[:500], gmail_id=data['id'], gmail_thread_id=data['threadId'],
+        message_id_header=_header(payload, 'Message-ID')[:255],
+    )
+    if outgoing:
+        # Lex answered from Gmail itself: it belongs to the conversation too.
+        message.state = ClientMessage.SENT
+        message.sent_at = received_at
+    else:
+        message.state = ClientMessage.RECEIVED
+        message.is_bounce = _is_bounce(payload, sender)
+        message.is_auto_reply = not message.is_bounce and _is_auto_reply(payload, subject)
+    message.save()
+    ClientMessage.objects.filter(pk=message.pk).update(created_at=received_at)
+    try:
+        gmail.add_label(data['id'], mailbox.label_id)
+    except GmailError:
+        pass
+    lead = anchor.lead
+    if message.is_bounce:
+        anchor_sent = (
+            ClientMessage.objects.filter(gmail_thread_id=data['threadId'], state=ClientMessage.SENT)
+            .order_by('-pk').first()
+        )
+        if anchor_sent is not None:
+            anchor_sent.state = ClientMessage.FAILED
+            anchor_sent.error = 'Bounced: the address does not take mail.'
+            anchor_sent.save(update_fields=['state', 'error', 'updated_at'])
+            for _name, address in getaddresses([anchor_sent.recipients]):
+                block(address, reason='Bounced')
+    elif message.state == ClientMessage.RECEIVED and not message.is_auto_reply and lead is not None:
+        lead.move_on(LeadStatus.REPLIED)
+    return message
+
+
+def sync_mailbox(mailbox, gmail=None):
+    """Read new mail in the threads the CRM started. Returns how many messages were stored."""
+    gmail = gmail or Gmail(mailbox)
+    if not mailbox.history_id:
+        mailbox.history_id = str(gmail.profile()['historyId'])
+        mailbox.last_synced_at = timezone.now()
+        mailbox.save(update_fields=['history_id', 'last_synced_at'])
+        return 0
+    try:
+        added, latest = gmail.history(mailbox.history_id)
+    except GmailError as error:
+        if error.status != 404:
+            raise
+        # Too old for Gmail to answer: start again from now.
+        added, latest = [], str(gmail.profile()['historyId'])
+    thread_ids = {item['threadId'] for item in added}
+    known = {}
+    if thread_ids:
+        for anchor in (
+            ClientMessage.objects.filter(gmail_thread_id__in=thread_ids, mailbox=mailbox)
+            .select_related('lead', 'lead__status').order_by('pk')
+        ):
+            known.setdefault(anchor.gmail_thread_id, anchor)
+    stored = 0
+    seen = set(ClientMessage.objects.filter(gmail_id__in=[item['id'] for item in added]).values_list('gmail_id', flat=True))
+    for item in added:
+        if item['threadId'] not in known or item['id'] in seen:
+            continue
+        seen.add(item['id'])
+        try:
+            data = gmail.message(item['id'])
+        except GmailError as error:
+            if error.status == 404:
+                continue  # deleted before we got to it
+            raise
+        if _record(mailbox, gmail, data, known):
+            stored += 1
+    mailbox.history_id = str(latest)
+    mailbox.last_synced_at = timezone.now()
+    mailbox.last_error = ''
+    mailbox.save(update_fields=['history_id', 'last_synced_at', 'last_error'])
+    return stored
+
+
+def run(now=None):
+    """Read every mailbox, then send what the queue allows. For the run_mailboxes command."""
+    report = {'received': 0, 'sent': 0, 'errors': []}
+    for mailbox in Mailbox.objects.all():
+        try:
+            report['received'] += sync_mailbox(mailbox)
+        except GmailError as error:
+            mailbox.last_error = str(error)
+            mailbox.save(update_fields=['last_error'])
+            report['errors'].append(f'{mailbox.email}: {error}')
+    report['sent'] = send_queue(now)
+    return report
+

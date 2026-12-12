@@ -46,6 +46,15 @@
                 </dl>
             </section>
 
+            <section class="break-inside-avoid mb-5" data-shortcuts-scope="leads" aria-labelledby="shortcuts-leads">
+                <h3 id="shortcuts-leads" class="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">Lead emails to review <span data-shortcuts-here hidden class="normal-case tracking-normal text-[10px] px-1.5 py-0.5 rounded-badge bg-elevated text-zinc-300">This page</span></h3>
+                <p class="text-xs text-zinc-500 mb-2">On a lead with a draft.</p>
+                <dl class="space-y-1.5 text-sm">
+                    {% include "components/shortcut_row.html" with keys="J / K" what="Next or previous draft to review" %}
+                    {% include "components/shortcut_row.html" with keys="Ctrl/⌘ Enter" what="Queue the draft" %}
+                </dl>
+            </section>
+
             <section class="break-inside-avoid mb-5" data-shortcuts-scope="writing" aria-labelledby="shortcuts-writing">
                 <h3 id="shortcuts-writing" class="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">Writing and editing <span data-shortcuts-here hidden class="normal-case tracking-normal text-[10px] px-1.5 py-0.5 rounded-badge bg-elevated text-zinc-300">This page</span></h3>
                 <p class="text-xs text-zinc-500 mb-2">In the task drawer, New task, comments and descriptions.</p>

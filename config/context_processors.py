@@ -60,6 +60,16 @@ def permissions(request):
             return 0
         return Todo.objects.filter(owner=user, is_completed=False).count()
 
+    def lead_replies_unread():
+        # Replies to lead emails nobody has opened yet; only the sidebar asks.
+        from apps.clients.models import ClientMessage
+
+        if not user.has_app_permission('access_leads'):
+            return 0
+        return ClientMessage.objects.filter(
+            lead__isnull=False, state=ClientMessage.RECEIVED, read_at__isnull=True, is_auto_reply=False,
+        ).values('lead').distinct().count()
+
     return {
         'perms_map': {
             key: request.user.has_app_permission(key)
@@ -68,4 +78,5 @@ def permissions(request):
         'running_timer': running_timer,
         'inbox_unread': inbox_unread,
         'todo_open_count': todo_open_count,
+        'lead_replies_unread': lead_replies_unread,
     }

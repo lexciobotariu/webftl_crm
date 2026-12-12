@@ -50,11 +50,16 @@
             {% for item in labels %}<option value="{{ item.pk }}" {% if label == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
         </select>
         {% endif %}
+        <select name="email" aria-label="Emails" class="{{ field }}" onchange="this.form.requestSubmit()">
+            <option value="">Any email</option>
+            <option value="draft" {% if email == 'draft' %}selected{% endif %}>Draft to review</option>
+            <option value="unread" {% if email == 'unread' %}selected{% endif %}>Unread replies</option>
+        </select>
         <label class="inline-flex items-center gap-1.5 text-xs text-zinc-400">
             <input type="checkbox" name="follow_up" value="due" {% if follow_up == 'due' %}checked{% endif %} onchange="this.form.requestSubmit()" class="w-3.5 h-3.5 bg-elevated border-border-subtle rounded">
             Follow-up due
         </label>
-        {% if query or assignee or source or label or follow_up %}<a href="{% url 'lead_list' %}?view={{ view }}" class="text-xs text-zinc-500 hover:text-zinc-300">Clear</a>{% endif %}
+        {% if query or assignee or source or label or email or follow_up %}<a href="{% url 'lead_list' %}?view={{ view }}" class="text-xs text-zinc-500 hover:text-zinc-300">Clear</a>{% endif %}
     </form>
 
     <div id="lead-view" class="flex-1 min-h-0 {% if view == 'board' %}overflow-x-auto overflow-y-hidden p-4{% else %}overflow-y-auto p-6{% endif %}">

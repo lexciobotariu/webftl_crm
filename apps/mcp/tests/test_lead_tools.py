@@ -111,3 +111,20 @@ class TestImportEndpoint:
 
     def test_get_is_not_allowed(self, client):
         assert client.get('/api/leads/import').status_code == 405
+
+
+class TestDraftTools:
+    def test_create_with_draft_then_rewrite_it(self, leads_mcp):
+        created = ok(leads_mcp.call(
+            'create_lead', name='Roof Ltd', email='info@roof.co.uk', draft_subject='Your Facebook', draft_body='Hello',
+        ))
+        assert created['draft_id']
+        data = ok(leads_mcp.call('get_lead', lead=created['lead_id']))
+        assert data['draft']['subject'] == 'Your Facebook'
+
+        saved = ok(leads_mcp.call('save_lead_draft', lead=created['lead_id'], subject='New', body='Text'))
+        assert saved['draft'] == {'id': created['draft_id'], 'subject': 'New', 'body': 'Text', 'to': 'info@roof.co.uk'}
+
+    def test_no_draft_for_do_not_contact(self, leads_mcp):
+        lead = LeadFactory(email='a@b.co.uk', do_not_contact=True)
+        assert 'do not contact' in refused(leads_mcp.call('save_lead_draft', lead=lead.pk, subject='a', body='b')).lower()

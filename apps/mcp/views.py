@@ -27,7 +27,7 @@ from .lead_tools import LEADS_WRITE
 from .oauth import authenticate, can_use_mcp, resource_metadata_url
 
 REQUESTS_PER_MINUTE = 120
-ALLOWED_IMPORT_FIELDS = {*TEXT_FIELDS, 'about', 'source', 'labels'}
+ALLOWED_IMPORT_FIELDS = {*TEXT_FIELDS, 'about', 'source', 'labels', 'draft'}
 MAX_BODY_BYTES = 1024 * 1024
 # How often "last used" is written for one token.
 LAST_USED_EVERY = timedelta(minutes=1)
@@ -187,7 +187,8 @@ def api_lead_import(request):
         return JsonResponse({'error': f'Unknown field(s): {", ".join(sorted(unknown))}.'}, status=400)
     _touch(token)
     try:
-        result = import_lead(token.user, data)
+        with acting_via(CLAUDE, _app_name(token)):
+            result = import_lead(token.user, data)
     except PermissionDenied as error:
         return JsonResponse({'error': str(error)}, status=403)
     except ValidationError as error:

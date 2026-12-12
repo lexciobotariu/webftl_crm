@@ -1,3 +1,4 @@
+import datetime
 import re
 
 from django.core.exceptions import ValidationError
@@ -42,6 +43,15 @@ class Company(models.Model):
     s3_access_key = models.CharField(max_length=255, blank=True)
     s3_secret_key = EncryptedCharField(max_length=512, blank=True)
     s3_prefix = models.CharField(max_length=255, blank=True)
+
+    # Settings > Sending: when queued emails (lead outreach) may go out. See apps/crm/outbox.py.
+    send_days = models.CharField(max_length=20, default='0,1,2,3,4', help_text='Weekdays, 0 = Monday.')
+    send_start = models.TimeField(default=datetime.time(9, 0))
+    send_end = models.TimeField(default=datetime.time(17, 0))
+    send_timezone = models.CharField(max_length=64, default='Europe/London')
+    daily_send_limit = models.PositiveIntegerField(default=20)
+    send_gap_min = models.PositiveIntegerField(default=1)
+    send_gap_max = models.PositiveIntegerField(default=3)
 
     class Meta:
         verbose_name_plural = 'company'
@@ -233,3 +243,44 @@ class BankAccount(models.Model):
             if account:
                 return account
         return active.filter(currency__isnull=True).first()
+
+
+class Mailbox(models.Model):
+    """A Google mailbox connected in Settings > Mailboxes. Lead emails go out from it and replies come back.
+
+    Only threads the CRM started are read; each gets the "CRM" label in Gmail.
+    The refresh token is encrypted; disconnecting deletes the row and the token.
+    """
+
+    email = models.EmailField(unique=True)
+    display_name = models.CharField(max_length=100, blank=True, help_text='Shown as the sender, like "Lex · Web FTL".')
+    refresh_token = EncryptedCharField(max_length=1024)
+    label_id = models.CharField(max_length=100, blank=True)
+    history_id = models.CharField(max_length=40, blank=True)
+    is_default = models.BooleanField(default=False)
+    # When the queue may send the next email from here (the random gap after the last one).
+    next_send_at = models.DateTimeField(null=True, blank=True)
+    last_synced_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True)
+    connected_by = models.ForeignKey(
+        'accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-is_default', 'email']
+        verbose_name_plural = 'mailboxes'
+
+    def __str__(self):
+        return self.email
+
+    @property
+    def sender(self):
+        """The From header: "Lex · Web FTL <contact@webftl.com>"."""
+        from email.utils import formataddr
+
+        return formataddr((self.display_name, self.email)) if self.display_name else self.email
+
+    @classmethod
+    def default(cls):
+        return cls.objects.order_by('-is_default', 'pk').first()
