@@ -86,6 +86,15 @@ class TestImportEndpoint:
             '/api/leads/import', data=data, content_type='application/json', HTTP_AUTHORIZATION=f'Bearer {token}',
         )
 
+    def test_token_issued_for_mcp_works_here(self, client, admin):
+        # Agents ask for tokens with resource=<host>/mcp (RFC 8707); the import API is the same service.
+        token = make_token(admin, scope=LEADS, resource=['http://testserver/mcp'])
+        assert self.post(client, token, {'name': 'Roof Ltd'}).status_code == 201
+
+    def test_token_for_another_host_is_refused(self, client, admin):
+        token = make_token(admin, scope=LEADS, resource=['https://elsewhere.example/mcp'])
+        assert self.post(client, token, {'name': 'Roof Ltd'}).status_code == 401
+
     def test_creates_then_updates(self, client, admin):
         token = make_token(admin, scope=LEADS, application=make_application(name='Social audit'))
         data = {'name': 'Roof Ltd', 'website': 'https://roof.co.uk/', 'email': 'info@roof.co.uk', 'labels': ['Tier 3']}
