@@ -1,0 +1,44 @@
+{% extends "crm/settings/_layout.html" %}
+
+{% block page_title %}Email templates{% endblock %}
+
+{% block settings_content %}
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% url 'email_template_add' as add_url %}
+    {% include "crm/settings/_card_header.html" with icon="file-text" title="Email templates" description="Lead emails written once. Apps pick one by its key when they import a lead and send the values for its variables; the email arrives as a draft to review. Reply rate counts real answers, not out-of-office or bounces." action_url=add_url action_label="New template" %}
+    {% if templates %}
+    <div class="overflow-x-auto">
+    <table class="w-full">
+        <thead class="border-b border-border-subtle">
+            <tr class="text-left text-xs text-zinc-500 uppercase tracking-wider">
+                <th class="px-5 py-2 font-medium">Name</th>
+                <th class="px-3 py-2 font-medium">Key</th>
+                <th class="px-3 py-2 font-medium text-right">Drafts</th>
+                <th class="px-3 py-2 font-medium text-right">Sent</th>
+                <th class="px-3 py-2 font-medium text-right">Replied</th>
+                <th class="px-5 py-2 font-medium text-right">Reply rate</th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-border-subtle">
+            {% for template in templates %}
+            <tr class="hover:bg-hover/40">
+                <td class="px-5 py-2.5 text-sm">
+                    <a href="{% url 'email_template_edit' template.pk %}" class="{% if template.is_active %}text-zinc-100{% else %}text-zinc-500{% endif %} hover:underline">{{ template.name }}</a>
+                    {% if not template.is_active %}<span class="ml-1 text-[11px] text-zinc-500">Inactive</span>{% endif %}
+                    <p class="text-xs text-zinc-500 truncate max-w-xs">{{ template.subject }}</p>
+                </td>
+                <td class="px-3 py-2.5"><code class="text-xs bg-elevated border border-border-subtle rounded px-1.5 py-0.5 text-zinc-300">{{ template.key }}</code></td>
+                <td class="px-3 py-2.5 text-sm text-zinc-400 text-right tabular-nums">{{ template.drafts }}</td>
+                <td class="px-3 py-2.5 text-sm text-zinc-400 text-right tabular-nums">{{ template.sent }}</td>
+                <td class="px-3 py-2.5 text-sm text-zinc-400 text-right tabular-nums">{{ template.replied }}</td>
+                <td class="px-5 py-2.5 text-sm text-right tabular-nums {% if template.reply_rate is None %}text-zinc-600{% else %}text-zinc-200{% endif %}">{% if template.reply_rate is None %}–{% else %}{{ template.reply_rate }}%{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="px-5 py-4 text-sm text-zinc-500">No templates yet. Start with the email your audit writes today, and put what changes per company in variables.</p>
+    {% endif %}
+</section>
+{% endblock %}

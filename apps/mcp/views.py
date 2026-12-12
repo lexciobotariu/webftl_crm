@@ -27,7 +27,7 @@ from .lead_tools import LEADS_WRITE
 from .oauth import authenticate, can_use_mcp, resource_metadata_url
 
 REQUESTS_PER_MINUTE = 120
-ALLOWED_IMPORT_FIELDS = {*TEXT_FIELDS, 'about', 'source', 'labels', 'draft'}
+ALLOWED_IMPORT_FIELDS = {*TEXT_FIELDS, 'about', 'source', 'labels', 'draft', 'template', 'variables'}
 MAX_BODY_BYTES = 1024 * 1024
 # How often "last used" is written for one token.
 LAST_USED_EVERY = timedelta(minutes=1)

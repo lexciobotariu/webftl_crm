@@ -198,7 +198,7 @@ def lead_detail(request, pk):
 
         estimates = visible_estimates(user).filter(lead=lead).order_by('-number')
     from apps.crm import outbox
-    from apps.crm.models import Company, Mailbox
+    from apps.crm.models import Company, EmailTemplate, Mailbox
 
     ClientMessage.objects.filter(lead=lead, state=ClientMessage.RECEIVED, read_at__isnull=True).update(
         read_at=timezone.now(),
@@ -217,6 +217,7 @@ def lead_detail(request, pk):
     return render(request, 'leads/lead_detail.html', {
         'draft': draft,
         'mailboxes': Mailbox.objects.all(),
+        'email_templates': EmailTemplate.objects.filter(is_active=True),
         'sending_mailbox': mailbox,
         'sent_today': outbox.sent_today(mailbox, company) if mailbox else 0,
         'company': company,
@@ -425,6 +426,27 @@ def lead_email_save(request, pk, message_pk):
     except ValidationError as exc:
         return HttpResponse(exc.messages[0], status=400)
     return HttpResponse(f'Saved {timezone.localtime():%H:%M}')
+
+
+@login_required
+@require_permission('access_leads')
+@require_POST
+def lead_email_template(request, pk, message_pk):
+    """The Template dropdown on the draft: rewrite it from the chosen template (empty: keep the text)."""
+    from apps.crm import outbox
+    from apps.crm.models import EmailTemplate
+
+    lead = _lead_or_404(request.user, pk)
+    message = _draft_or_404(lead, message_pk)
+    raw = request.POST.get('template', '')
+    template = EmailTemplate.objects.filter(pk=raw, is_active=True).first() if raw.isdigit() else None
+    if raw and template is None:
+        return HttpResponse('That template is not active any more.', status=400)
+    try:
+        outbox.apply_template(message, template)
+    except ValidationError as exc:
+        return HttpResponse(exc.messages[0], status=400)
+    return _redirect(reverse('lead_detail', args=[lead.pk]) + '#lead-draft')
 
 
 @login_required

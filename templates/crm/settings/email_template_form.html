@@ -1,0 +1,62 @@
+{% extends "crm/settings/_layout.html" %}
+
+{% block page_title %}{% if template %}{{ template.name }}{% else %}New email template{% endif %}{% endblock %}
+
+{% block settings_content %}
+<a href="{% url 'settings_email_templates' %}" class="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-200 transition-colors">
+    <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>Email templates
+</a>
+<form id="template-form" method="post" class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% csrf_token %}
+    {% if template %}
+    {% include "crm/settings/_card_header.html" with icon="file-text" title=template.name description="Saving rewrites the drafts made from it that nobody has edited yet. Drafts you changed by hand stay as they are." %}
+    <input type="hidden" name="template_pk" value="{{ template.pk }}">
+    {% else %}
+    {% include "crm/settings/_card_header.html" with icon="file-text" title="New email template" description="Plain text, with your signature at the end." %}
+    {% endif %}
+    <div class="p-5 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="sm:col-span-2">{% include "crm/settings/_field.html" with field=form.name %}</div>
+            {% include "crm/settings/_field.html" with field=form.key %}
+        </div>
+        {% include "crm/settings/_field.html" with field=form.subject %}
+        {% include "crm/settings/_field.html" with field=form.body %}
+        <label class="flex items-center gap-2 text-sm text-zinc-100 cursor-pointer">{{ form.is_active }}<span>Active</span></label>
+        {% verbatim %}<div class="text-xs text-zinc-500 leading-relaxed border border-dashed border-border-subtle rounded-control p-3 space-y-1">
+            <p><code class="text-zinc-300">{{company}}</code> the lead's name without Ltd/Limited · <code class="text-zinc-300">{{first_name}}</code> from Contact person · <code class="text-zinc-300">{{contact_name}}</code> · <code class="text-zinc-300">{{website}}</code></p>
+            <p>Any other <code class="text-zinc-300">{{name}}</code> comes from the app that imports the lead, like <code class="text-zinc-300">{{finding}}</code>.</p>
+            <p><code class="text-zinc-300">&#123;&#123;#review_ps}}…&#123;&#123;/review_ps}}</code> is shown only when review_ps has a value. A variable outside a block must have one, or no draft is made.</p>
+            <p><code class="text-zinc-300">{Hi|Hello|Hi there}</code> picks one wording per lead (the same each time for that lead).</p>
+            <p>No name for the greeting? <code class="text-zinc-300">Hi&#123;&#123;#first_name}} {{first_name}}&#123;&#123;/first_name}},</code></p>
+        </div>{% endverbatim %}
+    </div>
+    <div class="px-5 py-3 border-t border-border-subtle bg-panel/60 flex items-center gap-3">
+        <button type="submit" class="bg-accent text-on-accent px-4 py-2 rounded-control text-sm font-medium hover:bg-accent-hover transition-colors">Save</button>
+        {% if template %}
+        <span class="flex-1"></span>
+        <button type="submit" form="template-delete" class="text-sm text-zinc-500 hover:text-error transition-colors">{% if template.messages.exists %}Make inactive{% else %}Delete{% endif %}</button>
+        {% endif %}
+    </div>
+</form>
+{% if template %}<form id="template-delete" method="post" action="{% url 'email_template_delete' template.pk %}">{% csrf_token %}</form>{% endif %}
+
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    <div class="px-5 py-3 border-b border-border-subtle flex flex-wrap items-center gap-3">
+        <h2 class="text-sm font-medium text-zinc-100 flex-1">Preview</h2>
+        {% if preview_leads %}
+        <select name="preview_lead" form="template-form" aria-label="Lead for the preview"
+                class="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-xs text-zinc-200"
+                hx-post="{% url 'email_template_preview' %}" hx-include="#template-form" hx-trigger="change" hx-target="#template-preview" hx-swap="outerHTML">
+            {% for lead in preview_leads %}<option value="{{ lead.pk }}" {% if lead.pk == preview_lead.pk %}selected{% endif %}>{{ lead.name }}</option>{% endfor %}
+        </select>
+        <button type="button" class="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-hover inline-flex items-center gap-1"
+                hx-post="{% url 'email_template_preview' %}" hx-include="#template-form" hx-vals='{"spin": "1"}' hx-target="#template-preview" hx-swap="outerHTML">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>Spin again
+        </button>
+        {% endif %}
+    </div>
+    <div class="p-5" hx-post="{% url 'email_template_preview' %}" hx-include="#template-form" hx-trigger="input changed delay:500ms from:#template-form" hx-target="#template-preview" hx-swap="outerHTML">
+        {% include "crm/settings/partials/email_template_preview.html" %}
+    </div>
+</section>
+{% endblock %}

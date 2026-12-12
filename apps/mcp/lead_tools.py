@@ -10,7 +10,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.clients.models import ClientMessage
-from apps.crm import outbox
+from apps.crm import outbox, templating
+from apps.crm.models import EmailTemplate
 from apps.leads import imports, services
 from apps.leads.models import LeadNote, LeadStatus
 from apps.tasks.sources import current_name
@@ -67,10 +68,13 @@ def lead_summary(request, lead):
 
 
 def _draft(lead):
-    draft = lead.messages.filter(state=ClientMessage.DRAFT).first()
+    draft = lead.messages.filter(state=ClientMessage.DRAFT).select_related('template').first()
     if draft is None:
         return None
-    return {'id': draft.pk, 'subject': draft.subject, 'body': draft.body, 'to': draft.recipients}
+    return {
+        'id': draft.pk, 'subject': draft.subject, 'body': draft.body, 'to': draft.recipients,
+        'template': draft.template.key if draft.template else None, 'variables': draft.variables or {},
+    }
 
 
 def lead_details(request, lead):
@@ -132,6 +136,17 @@ def get_lead(request, user, lead):
     return lead_details(request, _lead(user, lead))
 
 
+def list_email_templates(request, user):
+    _leads(user)
+    return {'templates': [
+        {
+            'key': template.key, 'name': template.name, 'subject': template.subject, 'body': template.body,
+            'variables': templating.used_variables(template),
+        }
+        for template in EmailTemplate.objects.filter(is_active=True)
+    ]}
+
+
 def _draft_arg(subject, body):
     if subject is None and body is None:
         return None
@@ -177,20 +192,32 @@ def update_lead(request, user, lead, labels=None, **changes):
     return lead_details(request, lead)
 
 
-def save_lead_draft(request, user, lead, subject, body):
+def save_lead_draft(request, user, lead, subject=None, body=None, template=None, variables=None):
     lead = _lead(user, lead)
     if lead.do_not_contact:
         raise ToolError('This lead is marked Do not contact.')
     if not lead.email:
         raise ToolError('The lead has no email address. Add one with update_lead first.')
-    if not subject.strip() or not body.strip():
-        raise ToolError('Write a subject and a message.')
     draft = lead.messages.filter(state=ClientMessage.DRAFT).first()
     try:
-        if draft is None:
-            draft = outbox.create_draft(lead, subject=subject, body=body, user=user, via=_via(request))
+        if template:
+            if subject or body:
+                raise ToolError('Send either template (with variables) or subject and body, not both.')
+            chosen, values = imports._template({'template': template, 'variables': variables})
+            if draft is None:
+                draft = outbox.create_draft_from_template(lead, chosen, variables=values, user=user, via=_via(request))
+            else:
+                draft.variables = values
+                outbox.apply_template(draft, chosen)
         else:
-            outbox.update_draft(draft, subject=subject, body=body)
+            if not (subject or '').strip() or not (body or '').strip():
+                raise ToolError('Write a subject and a message, or name a template.')
+            if draft is None:
+                draft = outbox.create_draft(lead, subject=subject, body=body, user=user, via=_via(request))
+            else:
+                outbox.update_draft(draft, subject=subject, body=body)
+    except templating.MissingVariables as error:
+        raise ToolError(f'The template needs values for: {", ".join(error.names)}.') from None
     except ValidationError as error:
         raise ToolError(error.messages[0]) from None
     return {'lead': lead.pk, 'draft': _draft(lead), 'url': _url(request, lead)}
@@ -269,8 +296,12 @@ LEAD_TOOLS = [
             'about': ABOUT,
             'source': Param('string', 'Where it came from, like "Social audit".'),
             'labels': Param('string[]', 'Label names, like ["Tier 1"].'),
-            'draft_subject': Param('string', 'Subject of the first email, kept as a draft for the team to review.'),
-            'draft_body': Param('string', 'Text of the first email (plain text). Never sent from here.'),
+            'template': Param('string', 'Key of the email template for the first email (list_email_templates), '
+                              'kept as a draft for the team to review. Never sent from here.'),
+            'variables': Param('object', 'Values for the template\'s own variables, like {"finding": "..."}. '
+                               'company, first_name and website come from the lead.'),
+            'draft_subject': Param('string', 'Instead of a template: subject of the first email, kept as a draft.'),
+            'draft_body': Param('string', 'Instead of a template: text of the first email (plain text).'),
         },
     ),
     Tool(
@@ -289,14 +320,23 @@ LEAD_TOOLS = [
     ),
     Tool(
         'save_lead_draft', 'Write the email draft for a lead',
-        'Write or replace the email draft of a lead. It is only a draft: the team reviews it in the app '
-        'and decides to send it. Nothing is ever sent from here.',
+        'Write or replace the email draft of a lead, from an email template (template + variables) or as '
+        'your own subject and body. It is only a draft: the team reviews it in the app and decides to send it. '
+        'Nothing is ever sent from here.',
         (LEADS_WRITE,), save_lead_draft, idempotent=True,
         params={
             'lead': LEAD,
-            'subject': Param('string', 'Subject line.', required=True),
-            'body': Param('string', 'The message, plain text, without signature.', required=True),
+            'template': Param('string', 'Key of an email template (list_email_templates).'),
+            'variables': Param('object', 'Values for the template\'s variables, like {"finding": "..."}.'),
+            'subject': Param('string', 'Without a template: the subject line.'),
+            'body': Param('string', 'Without a template: the message, plain text, without signature.'),
         },
+    ),
+    Tool(
+        'list_email_templates', 'List email templates',
+        'The active email templates for lead emails: key, subject, text and the variables each uses. '
+        '{{x}} is a variable, {{#x}}...{{/x}} is shown only when x has a value, {a|b} picks one wording per lead.',
+        (LEADS_READ,), list_email_templates, read_only=True,
     ),
     Tool(
         'move_lead', 'Move a lead to a status',

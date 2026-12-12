@@ -1,0 +1,10 @@
+<div id="template-preview">
+{% if not preview_lead %}
+<p class="text-sm text-zinc-500">Add a lead to see a preview.</p>
+{% elif preview.missing %}
+<p class="text-sm text-amber-300">{{ preview_lead.name }} has no value for: {{ preview.missing|join:", " }}. A draft would not be created for this lead.</p>
+{% elif preview %}
+<p class="text-xs text-zinc-500 mb-2"><span class="text-zinc-300 font-medium">Subject</span> {{ preview.subject }}</p>
+<div class="text-sm text-zinc-100 whitespace-pre-wrap leading-relaxed">{{ preview.body }}</div>
+{% endif %}
+</div>

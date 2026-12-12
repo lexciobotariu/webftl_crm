@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load tz %}
 {% load invoice_format task_markdown %}
 
 {% block title %}{{ lead.name }} - Leads - WebFTL CRM{% endblock %}
@@ -68,7 +69,7 @@
         {% if review_prev %}<a href="{% url 'lead_detail' review_prev %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Previous draft (K)">← K</a>{% endif %}
         <span>{% if review_position %}Draft <span class="text-zinc-200">{{ review_position }} of {{ review_count }}</span> to review{% else %}<a href="{% url 'lead_list' %}?view=list&amp;email=draft" class="hover:text-zinc-200">{{ review_count }} draft{{ review_count|pluralize }} to review</a>{% endif %}</span>
         {% if review_next %}<a href="{% url 'lead_detail' review_next %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Next draft (J)">J →</a>{% endif %}
-        {% if sending_mailbox %}<span class="ml-auto">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next send window {{ next_window|date:"D H:i" }} ({{ company.send_timezone }}){% endif %}</span>{% endif %}
+        {% if sending_mailbox %}<span class="ml-auto">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next send window {{ next_window|timezone:company.send_timezone|date:"D H:i" }} ({{ company.send_timezone }}){% endif %}</span>{% endif %}
     </div>
     {% endif %}
     <div class="flex-1 overflow-y-auto p-6">
