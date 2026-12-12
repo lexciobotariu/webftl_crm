@@ -65,6 +65,12 @@
             {% if perms_map.access_clients %}<a href="{% url 'client_detail' lead.client_id %}" class="text-zinc-100 hover:text-zinc-50">{{ lead.client.name }}</a>{% else %}{{ lead.client.name }}{% endif %}.
         </p>
         {% endif %}
+        {% if lead.do_not_contact %}
+        <p class="mb-4 text-sm text-error flex items-center gap-1.5">
+            <i data-lucide="ban" class="w-4 h-4"></i>
+            Do not contact{% if lead.do_not_contact_reason %}: {{ lead.do_not_contact_reason }}{% endif %}{% if lead.do_not_contact_at %} <span class="text-zinc-500">(since {{ lead.do_not_contact_at|date:"j M Y" }})</span>{% endif %}
+        </p>
+        {% endif %}
         <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
             <div class="space-y-6">
                 <section class="bg-panel/50 border border-border-subtle rounded-card p-4 space-y-2.5" aria-label="Details">
@@ -77,6 +83,7 @@
                     <div class="{{ row }}"><span class="{{ key }}">Currency</span><span class="text-zinc-200">{% if lead.currency %}{{ lead.currency.code }}{% else %}<span class="text-zinc-500">Not set</span>{% endif %}</span></div>
                     <div class="pt-2 mt-2 border-t border-border-subtle"></div>
                     <div class="{{ row }}"><span class="{{ key }}">Value</span><span class="text-zinc-200 tabular-nums">{% if lead.value is not None %}{% client_money lead lead.value %}{% else %}<span class="text-zinc-500">Not set</span>{% endif %}</span></div>
+                    {% if lead.labels.all %}<div class="{{ row }}"><span class="{{ key }}">Labels</span><span class="flex items-center gap-1 flex-wrap justify-end">{% for label in lead.labels.all %}<span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded bg-elevated border border-border-subtle text-zinc-300">{% include "leads/partials/status_dot.html" with status=label %}{{ label.name }}</span>{% endfor %}</span></div>{% endif %}
                     <div class="{{ row }}"><span class="{{ key }}">Source</span><span class="text-zinc-200">{{ lead.source.name|default:"Unknown" }}</span></div>
                     <div class="{{ row }}"><span class="{{ key }}">Assignee</span><span class="text-zinc-200">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% else %}<span class="text-zinc-500">Nobody</span>{% endif %}</span></div>
                     <div class="{{ row }}"><span class="{{ key }}">Next follow-up</span><span>{% if lead.next_follow_up %}{% include "leads/partials/follow_up.html" %}{% else %}<span class="text-zinc-500">None</span>{% endif %}</span></div>

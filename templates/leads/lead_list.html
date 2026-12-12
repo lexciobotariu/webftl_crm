@@ -44,11 +44,17 @@
             <option value="">Any source</option>
             {% for item in sources %}<option value="{{ item.pk }}" {% if source == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
         </select>
+        {% if labels %}
+        <select name="label" aria-label="Label" class="{{ field }}" onchange="this.form.requestSubmit()">
+            <option value="">Any label</option>
+            {% for item in labels %}<option value="{{ item.pk }}" {% if label == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+        </select>
+        {% endif %}
         <label class="inline-flex items-center gap-1.5 text-xs text-zinc-400">
             <input type="checkbox" name="follow_up" value="due" {% if follow_up == 'due' %}checked{% endif %} onchange="this.form.requestSubmit()" class="w-3.5 h-3.5 bg-elevated border-border-subtle rounded">
             Follow-up due
         </label>
-        {% if query or assignee or source or follow_up %}<a href="{% url 'lead_list' %}?view={{ view }}" class="text-xs text-zinc-500 hover:text-zinc-300">Clear</a>{% endif %}
+        {% if query or assignee or source or label or follow_up %}<a href="{% url 'lead_list' %}?view={{ view }}" class="text-xs text-zinc-500 hover:text-zinc-300">Clear</a>{% endif %}
     </form>
 
     <div id="lead-view" class="flex-1 min-h-0 {% if view == 'board' %}overflow-x-auto overflow-y-hidden p-4{% else %}overflow-y-auto p-6{% endif %}">
@@ -83,11 +89,13 @@
                            class="block bg-card border border-border-subtle rounded-card p-2.5 hover:border-border-strong transition-colors">
                             <div class="text-sm text-zinc-100 truncate">{{ lead.name }}</div>
                             {% if lead.contact_name %}<div class="text-xs text-zinc-500 truncate">{{ lead.contact_name }}</div>{% endif %}
+                            {% if lead.labels.all %}<div class="mt-1.5 flex items-center gap-1 flex-wrap">{% include "leads/partials/labels.html" %}</div>{% endif %}
                             <div class="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-zinc-500">
                                 {% if lead.value is not None %}<span class="text-zinc-300 tabular-nums">{% client_money lead lead.value %}</span>{% endif %}
                                 {% include "leads/partials/follow_up.html" %}
                                 {% if lead.source %}<span>{{ lead.source.name }}</span>{% endif %}
                                 {% if lead.client_id %}<span class="text-success">Client</span>{% endif %}
+                                {% if lead.do_not_contact %}<span class="text-error inline-flex items-center gap-1" title="Do not contact"><i data-lucide="ban" class="w-3 h-3"></i>Do not contact</span>{% endif %}
                                 {% if lead.assignee %}<span class="ml-auto">{% include "components/avatar.html" with user=lead.assignee size=18 %}</span>{% endif %}
                             </div>
                         </a>
@@ -119,7 +127,7 @@
                 <tbody class="divide-y divide-border-subtle">
                     {% for lead in leads %}
                     <tr class="hover:bg-elevated/50 cursor-pointer" onclick="window.location='{% url 'lead_detail' lead.pk %}'">
-                        <td class="px-4 py-3 text-sm"><a href="{% url 'lead_detail' lead.pk %}" class="text-zinc-100 hover:text-zinc-50">{{ lead.name }}</a>{% if lead.contact_name %}<span class="block text-xs text-zinc-500">{{ lead.contact_name }}</span>{% endif %}</td>
+                        <td class="px-4 py-3 text-sm"><a href="{% url 'lead_detail' lead.pk %}" class="text-zinc-100 hover:text-zinc-50">{{ lead.name }}</a>{% if lead.do_not_contact %} <i data-lucide="ban" class="inline w-3 h-3 text-error" aria-label="Do not contact"></i>{% endif %}{% if lead.contact_name %}<span class="block text-xs text-zinc-500">{{ lead.contact_name }}</span>{% endif %}{% if lead.labels.all %}<span class="mt-1 flex items-center gap-1 flex-wrap">{% include "leads/partials/labels.html" %}</span>{% endif %}</td>
                         <td class="px-4 py-3">{% include "leads/partials/status_badge.html" with status=lead.status %}</td>
                         <td class="px-4 py-3 text-sm text-zinc-400">{{ lead.source.name|default:"" }}</td>
                         <td class="px-4 py-3 text-sm text-zinc-400">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% endif %}</td>

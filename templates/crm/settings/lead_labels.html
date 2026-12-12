@@ -1,0 +1,67 @@
+{% extends "crm/settings/_layout.html" %}
+
+{% block page_title %}Lead labels{% endblock %}
+
+{% block settings_content %}
+{% with field="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-sm text-zinc-100 focus:border-border-strong focus:outline-none" %}
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% include "crm/settings/_card_header.html" with icon="tag" title="Lead labels" description="Tags to pick on leads (Hot, Tier 1…), shown on the board and filterable. Apps that import leads add new ones by name. Deleting a label takes it off its leads." %}
+    {% if label_error %}<p class="px-5 pt-4 text-sm text-error">{{ label_error }}</p>{% endif %}
+    {% if edit_form and edit_form.errors %}<p class="px-5 pt-4 text-sm text-error">{% for errors in edit_form.errors.values %}{{ errors.0 }} {% endfor %}</p>{% endif %}
+    {% if labels %}
+    <div class="overflow-x-auto">
+    <table class="w-full">
+        <thead class="border-b border-border-subtle">
+            <tr class="text-left text-xs text-zinc-500 uppercase tracking-wider">
+                <th class="px-5 py-2 font-medium">Name</th>
+                <th class="px-3 py-2 font-medium">Colour</th>
+                <th class="px-3 py-2 font-medium w-20">Position</th>
+                <th class="px-3 py-2 font-medium text-right">Leads</th>
+                <th class="px-5 py-2 font-medium w-32"></th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-border-subtle">
+            {% for label in labels %}
+            <tr>
+                <td class="px-5 py-2">
+                    <form id="label-{{ label.pk }}" method="post" action="{% url 'lead_label_edit' label.pk %}">{% csrf_token %}</form>
+                    <div class="flex items-center gap-2">{% include "leads/partials/status_dot.html" with status=label %}<input form="label-{{ label.pk }}" type="text" name="l{{ label.pk }}-name" value="{{ label.name }}" maxlength="50" required aria-label="Name" class="w-full {{ field }}"></div>
+                </td>
+                <td class="px-3 py-2">
+                    <select form="label-{{ label.pk }}" name="l{{ label.pk }}-color" aria-label="Colour" class="{{ field }}">
+                        {% for value, name in color_choices %}<option value="{{ value }}" {% if value == label.color %}selected{% endif %}>{{ name }}</option>{% endfor %}
+                    </select>
+                </td>
+                <td class="px-3 py-2"><input form="label-{{ label.pk }}" type="number" min="0" name="l{{ label.pk }}-position" value="{{ label.position }}" aria-label="Position" class="w-16 {{ field }}"></td>
+                <td class="px-3 py-2 text-sm text-zinc-400 text-right tabular-nums">{{ label.lead_count }}</td>
+                <td class="px-5 py-2 text-right whitespace-nowrap">
+                    <button form="label-{{ label.pk }}" type="submit" class="text-xs text-zinc-300 hover:text-zinc-50">Save</button>
+                    <form method="post" action="{% url 'lead_label_delete' label.pk %}" class="inline ml-3">
+                        {% csrf_token %}
+                        <button type="submit" class="text-xs text-zinc-500 hover:text-error transition-colors">Delete</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="px-5 py-4 text-sm text-zinc-500">No labels yet.</p>
+    {% endif %}
+</section>
+
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% include "crm/settings/_card_header.html" with icon="plus" title="Add a label" description="For example Hot, Tier 1 or Agency." %}
+    <form method="post" action="{% url 'lead_label_add' %}">
+        {% csrf_token %}
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {% for field in form %}{% include "crm/settings/_field.html" %}{% endfor %}
+        </div>
+        <div class="px-5 py-3 border-t border-border-subtle bg-panel/60 flex items-center gap-3">
+            <button type="submit" class="bg-accent text-on-accent px-4 py-2 rounded-control text-sm font-medium hover:bg-accent-hover transition-colors">Add label</button>
+        </div>
+    </form>
+</section>
+{% endwith %}
+{% endblock %}

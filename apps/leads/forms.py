@@ -1,11 +1,12 @@
 from django import forms
 from django.contrib.auth import get_user_model
+from django.core.validators import validate_email
 from django.db.models import Q
 
 from apps.clients.models import active_clients, visible_clients
 from apps.crm.models import Currency
 
-from .models import Lead, LeadNote, LeadSource, LeadStatus
+from .models import BlockedContact, Lead, LeadLabel, LeadNote, LeadSource, LeadStatus
 
 INPUT_CLASSES = (
     'w-full bg-elevated border border-border-subtle rounded-control px-3 py-2 text-sm text-zinc-100 '
@@ -26,7 +27,8 @@ class LeadForm(forms.ModelForm):
         model = Lead
         fields = [
             'name', 'contact_name', 'email', 'phone', 'website', 'address', 'tax_id', 'currency',
-            'status', 'source', 'assignee', 'value', 'next_follow_up', 'description', 'lost_reason',
+            'status', 'source', 'assignee', 'value', 'next_follow_up', 'labels', 'description', 'lost_reason',
+            'do_not_contact', 'do_not_contact_reason',
         ]
         labels = {
             'name': 'Company or name',
@@ -36,12 +38,18 @@ class LeadForm(forms.ModelForm):
             'next_follow_up': 'Next follow-up',
             'description': 'About',
             'lost_reason': 'Why it was lost',
+            'do_not_contact': 'Do not contact',
+            'do_not_contact_reason': 'Why not',
+        }
+        help_texts = {
+            'do_not_contact': 'Their email also goes on the do-not-contact list, so apps cannot import it again.',
         }
         widgets = {
             'address': forms.Textarea(attrs={'rows': 2}),
             'description': forms.Textarea(attrs={'rows': 4}),
             'lost_reason': forms.Textarea(attrs={'rows': 2}),
             'next_follow_up': DateInput(),
+            'labels': forms.CheckboxSelectMultiple(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -64,10 +72,13 @@ class LeadForm(forms.ModelForm):
         self.fields['assignee'].empty_label = 'Nobody'
         self.fields['assignee'].label_from_instance = lambda user: user.name or user.email
         self.fields['value'].widget.attrs.update(min='0', step='0.01')
+        self.fields['labels'].queryset = LeadLabel.objects.all()
+        self.fields['labels'].help_text = '' if LeadLabel.objects.exists() else 'Add labels in Settings > Lead labels.'
         if not self.instance.pk and not self.is_bound:
             self.initial.setdefault('status', LeadStatus.first_of(LeadStatus.OPEN))
-        for field in self.fields.values():
-            field.widget.attrs.setdefault('class', INPUT_CLASSES)
+        for name, field in self.fields.items():
+            if name not in ('labels', 'do_not_contact'):
+                field.widget.attrs.setdefault('class', INPUT_CLASSES)
 
     def clean(self):
         cleaned = super().clean()
@@ -119,12 +130,24 @@ class ConvertForm(forms.Form):
 class LeadStatusForm(forms.ModelForm):
     class Meta:
         model = LeadStatus
-        fields = ['name', 'kind', 'color', 'position']
+        fields = ['name', 'kind', 'color', 'position', 'trigger']
+        labels = {'trigger': 'Automatically'}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs.setdefault('class', INPUT_CLASSES)
+
+    def clean(self):
+        cleaned = super().clean()
+        trigger = cleaned.get('trigger')
+        if trigger:
+            if cleaned.get('kind') != LeadStatus.OPEN:
+                self.add_error('trigger', 'Only an Open status can receive leads automatically.')
+            other = LeadStatus.objects.filter(trigger=trigger).exclude(pk=self.instance.pk).first()
+            if other is not None:
+                self.add_error('trigger', f'{other.name} does that already. Set it to Nothing first.')
+        return cleaned
 
     def clean_kind(self):
         kind = self.cleaned_data['kind']
@@ -148,3 +171,51 @@ class LeadSourceForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs.setdefault('class', INPUT_CLASSES)
+
+
+class _SettingsForm(forms.ModelForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', INPUT_CLASSES)
+
+
+class LeadLabelForm(_SettingsForm):
+    class Meta:
+        model = LeadLabel
+        fields = ['name', 'color', 'position']
+        labels = {'color': 'Colour'}
+
+    def clean_name(self):
+        name = self.cleaned_data['name'].strip()
+        if LeadLabel.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError(f'There is a label called {name} already.')
+        return name
+
+
+class BlockedContactForm(_SettingsForm):
+    class Meta:
+        model = BlockedContact
+        fields = ['value', 'reason']
+        labels = {'value': 'Email or domain'}
+        widgets = {
+            'value': forms.TextInput(attrs={'placeholder': 'name@example.com or example.com'}),
+            'reason': forms.TextInput(attrs={'placeholder': 'Unsubscribed, bounced, asked by phone…'}),
+        }
+
+    def clean_value(self):
+        from .imports import website_domain
+
+        value = self.cleaned_data['value'].strip().lower()
+        if '@' in value:
+            try:
+                validate_email(value)
+            except forms.ValidationError:
+                raise forms.ValidationError('That is not an email address.') from None
+        else:
+            value = website_domain(value)
+            if '.' not in value:
+                raise forms.ValidationError('Write an email address or a domain like example.com.')
+        if BlockedContact.objects.filter(value=value).exists():
+            raise forms.ValidationError(f'{value} is on the list already.')
+        return value

@@ -33,7 +33,7 @@ class TestDiscovery:
             data = client.get(path).json()
             assert data['resource'] == 'http://testserver/mcp'
             assert data['authorization_servers'] == ['http://testserver']
-            assert set(data['scopes_supported']) == {'tasks:read', 'tasks:write', 'time'}
+            assert set(data['scopes_supported']) == {'tasks:read', 'tasks:write', 'time', 'leads:read', 'leads:write'}
 
     def test_authorization_server_metadata(self, client):
         data = client.get('/.well-known/oauth-authorization-server').json()
@@ -240,7 +240,9 @@ class TestConsentAndTokens:
         assert b'Connect Claude to WebFTL CRM?' in page.content
         assert page.context['scope_choices'][0]['name'] == 'tasks:read'
 
-        form = {**page.context['form'].initial, 'allow': 'Authorize', 'scope_choice': ['tasks:write', 'time']}
+        form = {
+            **page.context['form'].initial, 'allow': 'Authorize', 'scope_choice': ['tasks:read', 'tasks:write', 'time'],
+        }
         form = {key: value for key, value in form.items() if value is not None}
         response = client.post('/oauth/authorize/', form)
         assert response.status_code == 302
@@ -273,19 +275,41 @@ class TestConsentAndTokens:
             'grant_type': 'refresh_token', 'refresh_token': tokens['refresh_token'], 'client_id': client_id,
         }).status_code == 400
 
-    def test_unticked_scopes_are_not_granted(self, client, member):
+    def test_nothing_ticked_is_refused(self, client, member):
         app = make_application()
-        verifier, challenge = pkce()
+        _verifier, challenge = pkce()
         client.force_login(member)
         page = client.get('/oauth/authorize/', authorize_params(app.client_id, challenge))
         form = {k: v for k, v in page.context['form'].initial.items() if v is not None}
         response = client.post('/oauth/authorize/', {**form, 'allow': 'Authorize'})  # nothing ticked
+        assert response.status_code == 200
+        assert b'Tick at least one thing it may do' in response.content
+        assert len(response.context['scope_choices']) == 3
+
+    def test_leads_only_connection(self, client, member):
+        """An app allowed only Leads (an audit script) sees the lead tools and nothing of tasks."""
+        app = make_application(name='Social audit')
+        verifier, challenge = pkce()
+        client.force_login(member)
+        page = client.get('/oauth/authorize/', authorize_params(
+            app.client_id, challenge, scope='tasks:read tasks:write time leads:read leads:write',
+        ))
+        assert [choice['name'] for choice in page.context['scope_choices']] == [
+            'tasks:read', 'tasks:write', 'time', 'leads:read', 'leads:write',
+        ]
+        form = {k: v for k, v in page.context['form'].initial.items() if v is not None}
+        response = client.post(
+            '/oauth/authorize/', {**form, 'allow': 'Authorize', 'scope_choice': ['leads:read', 'leads:write']},
+        )
         code = parse_qs(urlsplit(response['Location']).query)['code'][0]
         tokens = client.post('/oauth/token/', {
             'grant_type': 'authorization_code', 'code': code, 'redirect_uri': CLAUDE_CALLBACK,
             'client_id': app.client_id, 'code_verifier': verifier,
         }).json()
-        assert tokens['scope'] == 'tasks:read'
+        assert set(tokens['scope'].split()) == {'leads:read', 'leads:write'}
+        names = {tool['name'] for tool in McpClient(client, tokens['access_token']).rpc('tools/list')['result']['tools']}
+        assert 'create_lead' in names and 'list_leads' in names
+        assert not names & {'search_tasks', 'create_task', 'start_timer'}
 
     def test_without_pkce_is_refused(self, client, member):
         app = make_application()

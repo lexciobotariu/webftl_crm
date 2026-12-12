@@ -22,9 +22,9 @@ from django.views.decorators.http import require_POST
 from apps.accounts.decorators import require_permission
 from apps.clients.models import ClientMessage
 
-from . import services
+from . import imports, services
 from .forms import ConvertForm, LeadForm, LeadNoteForm
-from .models import LeadNote, LeadSource, LeadStatus
+from .models import LeadLabel, LeadNote, LeadSource, LeadStatus
 
 LEADS_PER_PAGE = 25
 # Won and Lost columns of the board show the last month only; the list has them all.
@@ -42,6 +42,24 @@ def _lead_or_404(user, pk):
     return get_object_or_404(services.visible_leads(user), pk=pk)
 
 
+def _save_lead(form, user):
+    """Save the drawer's form. Ticking Do not contact also puts the lead's email on the list."""
+    was_blocked = form.instance.pk is not None and type(form.instance).objects.filter(
+        pk=form.instance.pk, do_not_contact=True,
+    ).exists()
+    lead = form.save(commit=False)
+    if lead.created_by_id is None and lead.pk is None:
+        lead.created_by = user
+    lead.save()
+    form.save_m2m()
+    if lead.do_not_contact and not was_blocked:
+        imports.mark_do_not_contact(lead, reason=lead.do_not_contact_reason, user=user)
+    elif not lead.do_not_contact and lead.do_not_contact_at:
+        lead.do_not_contact_at = None
+        lead.save(update_fields=['do_not_contact_at'])
+    return lead
+
+
 def _filtered(request, leads):
     """The toolbar filters: text, source, assignee ('me', 'none' or an id), follow-up due."""
     query = request.GET.get('q', '').strip()[:100]
@@ -52,6 +70,9 @@ def _filtered(request, leads):
     source = request.GET.get('source', '')
     if source.isdigit():
         leads = leads.filter(source_id=source)
+    label = request.GET.get('label', '')
+    if label.isdigit():
+        leads = leads.filter(labels__id=label)
     assignee = request.GET.get('assignee', '')
     if assignee == 'me':
         leads = leads.filter(assignee=request.user)
@@ -92,6 +113,8 @@ def lead_list(request):
         'sources': LeadSource.objects.all(),
         'assignee': request.GET.get('assignee', ''),
         'source': request.GET.get('source', ''),
+        'labels': LeadLabel.objects.all(),
+        'label': request.GET.get('label', ''),
         'follow_up': request.GET.get('follow_up', ''),
         'today': timezone.localdate(),
         'can_estimate': request.user.has_app_permission('access_invoices')
@@ -132,9 +155,7 @@ def lead_create(request):
     if request.method == 'POST':
         form = LeadForm(request.POST)
         if form.is_valid():
-            lead = form.save(commit=False)
-            lead.created_by = request.user
-            lead.save()
+            lead = _save_lead(form, request.user)
             return _redirect(reverse('lead_detail', args=[lead.pk]))
     else:
         initial = {'assignee': request.user.pk}
@@ -152,7 +173,7 @@ def lead_edit(request, pk):
     if request.method == 'POST':
         form = LeadForm(request.POST, instance=lead)
         if form.is_valid():
-            form.save()
+            _save_lead(form, request.user)
             return _redirect(reverse('lead_detail', args=[lead.pk]))
     else:
         form = LeadForm(instance=lead)

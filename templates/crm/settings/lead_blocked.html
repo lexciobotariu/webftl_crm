@@ -1,0 +1,53 @@
+{% extends "crm/settings/_layout.html" %}
+
+{% block page_title %}Do not contact{% endblock %}
+
+{% block settings_content %}
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% include "crm/settings/_card_header.html" with icon="ban" title="Do not contact" description="Email addresses and whole domains nobody may contact. Apps that import leads skip them. Ticking Do not contact on a lead adds its email here, and it stays after the lead is deleted." %}
+    {% if entries %}
+    <div class="overflow-x-auto">
+    <table class="w-full">
+        <thead class="border-b border-border-subtle">
+            <tr class="text-left text-xs text-zinc-500 uppercase tracking-wider">
+                <th class="px-5 py-2 font-medium">Email or domain</th>
+                <th class="px-3 py-2 font-medium">Reason</th>
+                <th class="px-3 py-2 font-medium">Added</th>
+                <th class="px-5 py-2 font-medium w-24"></th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-border-subtle">
+            {% for entry in entries %}
+            <tr>
+                <td class="px-5 py-2 text-sm text-zinc-100 break-all">{{ entry.value }}{% if entry.is_domain %} <span class="text-xs text-zinc-500">(whole domain)</span>{% endif %}</td>
+                <td class="px-3 py-2 text-sm text-zinc-400">{{ entry.reason }}</td>
+                <td class="px-3 py-2 text-sm text-zinc-500 whitespace-nowrap">{{ entry.created_at|date:"j M Y" }}{% if entry.created_by %} · {% firstof entry.created_by.name entry.created_by.email %}{% endif %}</td>
+                <td class="px-5 py-2 text-right">
+                    <form method="post" action="{% url 'blocked_contact_delete' entry.pk %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit" class="text-xs text-zinc-500 hover:text-error transition-colors">Remove</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="px-5 py-4 text-sm text-zinc-500">Nobody on the list.</p>
+    {% endif %}
+</section>
+
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    {% include "crm/settings/_card_header.html" with icon="plus" title="Add to the list" description="An address like name@example.com, or a domain like example.com for everyone there." %}
+    <form method="post" action="{% url 'blocked_contact_add' %}">
+        {% csrf_token %}
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {% for field in form %}{% include "crm/settings/_field.html" %}{% endfor %}
+        </div>
+        <div class="px-5 py-3 border-t border-border-subtle bg-panel/60 flex items-center gap-3">
+            <button type="submit" class="bg-accent text-on-accent px-4 py-2 rounded-control text-sm font-medium hover:bg-accent-hover transition-colors">Add</button>
+        </div>
+    </form>
+</section>
+{% endblock %}

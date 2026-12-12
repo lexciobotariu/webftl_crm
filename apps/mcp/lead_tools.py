@@ -1,0 +1,262 @@
+"""MCP tools for leads: find, read, add, change, move, note, and mark do-not-contact.
+
+Same rules as the task tools: the person's own permissions (the Leads
+module), no deletes, nothing about money (a lead's estimated value and its
+estimates stay out), and nothing is ever sent to the lead from here.
+"""
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models import Q
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.leads import imports, services
+from apps.leads.models import LeadNote, LeadStatus
+
+from .tools import Param, Tool, ToolError
+
+LEADS_READ = 'leads:read'
+LEADS_WRITE = 'leads:write'
+LIST_LIMIT = 100
+
+
+def _leads(user):
+    if not user.has_app_permission('access_leads'):
+        raise ToolError('Your permission preset has no access to Leads.')
+    return services.visible_leads(user)
+
+
+def _lead(user, lead_id):
+    lead = _leads(user).filter(pk=lead_id).first()
+    if lead is None:
+        raise ToolError(f'No lead {lead_id}. list_leads shows the ids.')
+    return lead
+
+
+def _status(name):
+    status = LeadStatus.objects.filter(name__iexact=(name or '').strip()).first()
+    if status is None:
+        names = ', '.join(LeadStatus.objects.values_list('name', flat=True))
+        raise ToolError(f'No lead status called {name}. The statuses: {names}.')
+    return status
+
+
+def _url(request, lead):
+    return request.build_absolute_uri(reverse('lead_detail', args=[lead.pk]))
+
+
+def lead_summary(request, lead):
+    return {
+        'id': lead.pk,
+        'name': lead.name,
+        'contact_name': lead.contact_name or None,
+        'email': lead.email or None,
+        'website': lead.website or None,
+        'status': lead.status.name,
+        'status_kind': lead.status.kind,
+        'source': lead.source.name if lead.source else None,
+        'labels': [label.name for label in lead.labels.all()],
+        'assignee': lead.assignee.email if lead.assignee else None,
+        'next_follow_up': lead.next_follow_up.isoformat() if lead.next_follow_up else None,
+        'do_not_contact': lead.do_not_contact,
+        'is_client': lead.is_converted,
+        'url': _url(request, lead),
+    }
+
+
+def lead_details(request, lead):
+    data = lead_summary(request, lead)
+    data.update({
+        'phone': lead.phone or None,
+        'address': lead.address or None,
+        'about': lead.description or None,
+        'lost_reason': lead.lost_reason or None,
+        'do_not_contact_reason': lead.do_not_contact_reason or None,
+        'notes': [
+            {
+                'author': note.author.name if note.author else None,
+                'at': timezone.localtime(note.created_at).isoformat(timespec='minutes'),
+                'text': note.body,
+            }
+            for note in lead.lead_notes.select_related('author')[:10]
+        ],
+        'emails': [
+            {
+                'at': timezone.localtime(message.created_at).isoformat(timespec='minutes'),
+                'subject': message.subject,
+                'to': message.recipients,
+                'failed': message.failed,
+            }
+            for message in lead.messages.filter(kind='email')[:10]
+        ],
+        'created_at': timezone.localtime(lead.created_at).isoformat(timespec='minutes'),
+    })
+    return data
+
+
+def list_leads(request, user, text=None, status=None, source=None, label=None, include_closed=False, limit=25):
+    leads = _leads(user)
+    if text:
+        leads = leads.filter(
+            Q(name__icontains=text) | Q(contact_name__icontains=text) | Q(email__icontains=text)
+            | Q(website__icontains=text)
+        )
+    if status:
+        leads = leads.filter(status=_status(status))
+    elif not include_closed:
+        leads = leads.filter(status__kind=LeadStatus.OPEN)
+    if source:
+        leads = leads.filter(source__name__iexact=source.strip())
+    if label:
+        leads = leads.filter(labels__name__iexact=label.strip())
+    limit = max(1, min(limit or 25, LIST_LIMIT))
+    rows = list(leads.order_by('-updated_at', '-pk')[:limit + 1])
+    return {'leads': [lead_summary(request, lead) for lead in rows[:limit]], 'more': len(rows) > limit}
+
+
+def get_lead(request, user, lead):
+    return lead_details(request, _lead(user, lead))
+
+
+def create_lead(request, user, **data):
+    try:
+        result = imports.import_lead(user, data)
+    except PermissionDenied as error:
+        raise ToolError(str(error)) from None
+    except ValidationError as error:
+        raise ToolError(error.messages[0]) from None
+    if result['lead_id']:
+        result['url'] = request.build_absolute_uri(reverse('lead_detail', args=[result['lead_id']]))
+    return result
+
+
+UPDATABLE = ('name', 'contact_name', 'email', 'phone', 'website', 'address', 'next_follow_up')
+
+
+def update_lead(request, user, lead, labels=None, **changes):
+    lead = _lead(user, lead)
+    fields = []
+    for name, value in changes.items():
+        attribute = name
+        if value is None:
+            value = None if name == 'next_follow_up' else ''
+        if name == 'name' and not (value or '').strip():
+            raise ToolError('A lead needs a name.')
+        setattr(lead, attribute, value.strip() if isinstance(value, str) else value)
+        fields.append(attribute)
+    try:
+        lead.full_clean(exclude=['status', 'source', 'assignee', 'currency', 'client', 'created_by'])
+    except ValidationError as error:
+        raise ToolError('; '.join(f'{k}: {v[0]}' for k, v in error.message_dict.items())) from None
+    lead.save(update_fields=[*fields, 'updated_at'])
+    if labels is not None:
+        lead.labels.set(imports._labels([name.strip()[:50] for name in labels if name.strip()]))
+    return lead_details(request, lead)
+
+
+def move_lead(request, user, lead, status):
+    lead = _lead(user, lead)
+    try:
+        services.move(lead, _status(status))
+    except ValidationError as error:
+        raise ToolError(error.messages[0]) from None
+    return lead_summary(request, lead)
+
+
+def add_lead_note(request, user, lead, text):
+    lead = _lead(user, lead)
+    if not text.strip():
+        raise ToolError('Write the note first.')
+    LeadNote.objects.create(lead=lead, body=text.strip(), author=user)
+    lead.save(update_fields=['updated_at'])
+    return {'lead': lead.pk, 'added': True, 'url': _url(request, lead)}
+
+
+def mark_do_not_contact(request, user, lead, reason=''):
+    lead = _lead(user, lead)
+    imports.mark_do_not_contact(lead, reason=reason, user=user)
+    return lead_summary(request, lead)
+
+
+LEAD = Param('integer', 'Lead id (list_leads shows them).', required=True)
+_LEAD_FIELDS = {
+    'contact_name': Param('string', 'The person to talk to.', nullable=True),
+    'email': Param('string', 'Email address.', nullable=True),
+    'phone': Param('string', 'Phone number.', nullable=True),
+    'website': Param('string', 'Website address.', nullable=True),
+    'address': Param('string', 'Postal address (town, postcode…).', nullable=True),
+}
+ABOUT = Param('string', 'What we know about them: findings, what they need. Shown as "About" on a new lead.')
+
+LEAD_TOOLS = [
+    Tool(
+        'list_leads', 'List leads',
+        'Leads (companies or people we are talking to, not clients yet), most recently changed first. '
+        'Open statuses only unless include_closed is true or a status is given.',
+        (LEADS_READ,), list_leads, read_only=True,
+        params={
+            'text': Param('string', 'Words in the name, contact, email or website.'),
+            'status': Param('string', 'Status name, like "New".'),
+            'source': Param('string', 'Source name, like "Website".'),
+            'label': Param('string', 'Label name.'),
+            'include_closed': Param('boolean', 'Include Won and Lost leads.'),
+            'limit': Param('integer', f'At most this many (default 25, max {LIST_LIMIT}).'),
+        },
+    ),
+    Tool(
+        'get_lead', 'Get a lead',
+        'Everything about one lead: contact details, About, labels, status, latest notes and emails sent.',
+        (LEADS_READ,), get_lead, read_only=True, params={'lead': LEAD},
+    ),
+    Tool(
+        'create_lead', 'Add a lead',
+        'Add a company as a lead, or update the one we have: a lead with the same website domain or email '
+        'is reused (empty fields filled in, labels added, a different About kept as a note), never duplicated. '
+        'Skipped (skipped is set, nothing changes) when the address is on the do-not-contact list, the lead is '
+        'marked do not contact, or the company is a client already. New leads start in the status chosen in '
+        'Settings > Lead statuses. Unknown labels and sources are created.',
+        (LEADS_WRITE,), create_lead, idempotent=True,
+        params={
+            'name': Param('string', 'Company, or the person when there is no company.', required=True),
+            **{name: Param(param.type, param.description) for name, param in _LEAD_FIELDS.items()},
+            'about': ABOUT,
+            'source': Param('string', 'Where it came from, like "Social audit".'),
+            'labels': Param('string[]', 'Label names, like ["Tier 1"].'),
+        },
+    ),
+    Tool(
+        'update_lead', 'Update a lead',
+        'Change fields of a lead; only the fields you pass change, null clears one. labels replaces all '
+        'its labels. Use move_lead for the status. About is the team\'s own summary and is not changed '
+        'here: add what you learn with add_lead_note.',
+        (LEADS_WRITE,), update_lead,
+        params={
+            'lead': LEAD,
+            'name': Param('string', 'Company or person.'),
+            **_LEAD_FIELDS,
+            'next_follow_up': Param('date', 'YYYY-MM-DD.', nullable=True),
+            'labels': Param('string[]', 'All the labels it should have.'),
+        },
+    ),
+    Tool(
+        'move_lead', 'Move a lead to a status',
+        'Move a lead to another column of the leads board. Won is only reached by converting the lead '
+        'to a client in the app.',
+        (LEADS_WRITE,), move_lead, idempotent=True,
+        params={'lead': LEAD, 'status': Param('string', 'Status name, like "Contacted".', required=True)},
+    ),
+    Tool(
+        'add_lead_note', 'Add a note to a lead',
+        "Add a note to a lead, under the signed-in person's name, written as they would.",
+        (LEADS_WRITE,), add_lead_note,
+        params={'lead': LEAD, 'text': Param('string', 'The note.', required=True)},
+    ),
+    Tool(
+        'mark_do_not_contact', 'Mark a lead do not contact',
+        'Flag the lead as not to be contacted and put its email on the do-not-contact list. '
+        'Only when the person asks or the lead asked not to be contacted.',
+        (LEADS_WRITE,), mark_do_not_contact, idempotent=True,
+        params={'lead': LEAD, 'reason': Param('string', 'Why, like "Asked to stop".')},
+    ),
+]
+
+assert set(UPDATABLE) | {'labels', 'lead'} == set(LEAD_TOOLS[3].params)

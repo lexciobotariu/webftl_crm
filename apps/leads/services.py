@@ -15,7 +15,7 @@ def visible_leads(user):
     """Every lead, for someone with the Leads module; none otherwise."""
     if not user.has_app_permission('access_leads'):
         return Lead.objects.none()
-    return Lead.objects.select_related('status', 'source', 'assignee', 'currency', 'client')
+    return Lead.objects.select_related('status', 'source', 'assignee', 'currency', 'client').prefetch_related('labels')
 
 
 def move(lead, status, lost_reason=None):
