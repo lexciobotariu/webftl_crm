@@ -2,7 +2,7 @@ from django.urls import path
 
 from apps.leads import settings_views as lead_settings
 
-from . import views
+from . import mailbox_views, views
 
 urlpatterns = [
     path('', views.settings_page, name='settings'),
@@ -31,4 +31,10 @@ urlpatterns = [
     path('do-not-contact/add/', lead_settings.blocked_contact_add, name='blocked_contact_add'),
     path('do-not-contact/<int:pk>/delete/', lead_settings.blocked_contact_delete, name='blocked_contact_delete'),
     path('storage/', views.settings_storage, name='settings_storage'),
+    path('mailboxes/', mailbox_views.settings_mailboxes, name='settings_mailboxes'),
+    path('mailboxes/connect/', mailbox_views.mailbox_connect, name='mailbox_connect'),
+    path('mailboxes/callback/', mailbox_views.mailbox_callback, name='mailbox_callback'),
+    path('mailboxes/<int:pk>/', mailbox_views.mailbox_edit, name='mailbox_edit'),
+    path('mailboxes/<int:pk>/disconnect/', mailbox_views.mailbox_disconnect, name='mailbox_disconnect'),
+    path('sending/', mailbox_views.settings_sending, name='settings_sending'),
 ]

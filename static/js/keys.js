@@ -216,6 +216,7 @@
         if (drawer && !drawer.classList.contains('hidden')) here.push('writing');
         if (document.getElementById('inbox')) here.push('inbox');
         if (document.getElementById('task-view')) here.push('tasks');
+        if (document.getElementById('lead-review')) here.push('leads');
         if (document.getElementById('doc-lines') && !here.includes('writing')) here.push('writing');
         return here;
     }

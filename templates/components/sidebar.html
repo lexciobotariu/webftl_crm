@@ -62,6 +62,7 @@
                   {% endif %}">
             <i data-lucide="target" class="w-4 h-4"></i>
             Leads
+            {% with replies=lead_replies_unread %}{% if replies %}<span class="ml-auto min-w-[1.25rem] px-1.5 py-px rounded-full bg-sky-500 text-white text-[10px] font-semibold text-center leading-4" title="{{ replies }} unread repl{{ replies|pluralize:'y,ies' }}" aria-label="{{ replies }} unread replies">{{ replies }}</span>{% endif %}{% endwith %}
         </a>
         {% endif %}
         {% if perms_map.access_projects %}

@@ -28,6 +28,10 @@ SECTIONS = (
         ('settings_lead_labels', 'Lead labels', 'tag'),
         ('settings_lead_blocked', 'Do not contact', 'ban'),
     )),
+    ('Email', (
+        ('settings_mailboxes', 'Mailboxes', 'mail'),
+        ('settings_sending', 'Sending', 'send'),
+    )),
     ('Integrations', (
         ('settings_storage', 'File storage', 'hard-drive'),
     )),

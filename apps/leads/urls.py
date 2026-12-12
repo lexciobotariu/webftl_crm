@@ -12,4 +12,8 @@ urlpatterns = [
     path('<int:pk>/notes/<int:note_pk>/delete/', views.lead_note_delete, name='lead_note_delete'),
     path('<int:pk>/convert/', views.lead_convert, name='lead_convert'),
     path('<int:pk>/delete/', views.lead_delete, name='lead_delete'),
+    path('<int:pk>/email/', views.lead_email_new, name='lead_email_new'),
+    path('<int:pk>/email/<int:message_pk>/', views.lead_email_save, name='lead_email_save'),
+    path('<int:pk>/email/<int:message_pk>/<str:action>/', views.lead_email_action, name='lead_email_action'),
+    path('<int:pk>/reply/', views.lead_reply, name='lead_reply'),
 ]

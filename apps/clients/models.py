@@ -121,6 +121,38 @@ class ClientMessage(models.Model):
         'invoices.Estimate', on_delete=models.SET_NULL, null=True, blank=True, related_name='emails',
     )
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=NOTE, db_default=NOTE)
+    # Emails written in the CRM and sent from a connected mailbox go draft -> queued -> sent
+    # (or skipped / failed); replies from that mailbox are received. Estimate and invoice
+    # emails sent by Resend keep the empty state.
+    DRAFT = 'draft'
+    QUEUED = 'queued'
+    SENT = 'sent'
+    FAILED = 'failed'
+    SKIPPED = 'skipped'
+    RECEIVED = 'received'
+    STATE_CHOICES = [
+        ('', 'Sent'), (DRAFT, 'Draft'), (QUEUED, 'Queued'), (SENT, 'Sent'), (FAILED, 'Failed'),
+        (SKIPPED, 'Skipped'), (RECEIVED, 'Received'),
+    ]
+    state = models.CharField(max_length=10, choices=STATE_CHOICES, blank=True, default='', db_default='')
+    mailbox = models.ForeignKey(
+        'crm.Mailbox', on_delete=models.SET_NULL, null=True, blank=True, related_name='messages',
+    )
+    # Who it is from, for received emails ("Dave Smith <dave@roof.co.uk>").
+    sender = models.CharField(max_length=255, blank=True)
+    gmail_id = models.CharField(max_length=40, blank=True, db_index=True)
+    gmail_thread_id = models.CharField(max_length=40, blank=True, db_index=True)
+    # The Message-ID header of an email we sent, so a reply's In-Reply-To finds it.
+    message_id_header = models.CharField(max_length=255, blank=True)
+    queued_at = models.DateTimeField(null=True, blank=True)
+    send_first = models.BooleanField(default=False, db_default=False)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    # Received emails: when someone opened the lead after it came, and what kind it is.
+    read_at = models.DateTimeField(null=True, blank=True)
+    is_auto_reply = models.BooleanField(default=False, db_default=False)
+    is_bounce = models.BooleanField(default=False, db_default=False)
+    # The connected app that wrote a draft ("Social audit"), empty when a person did.
+    created_via = models.CharField(max_length=100, blank=True)
     subject = models.CharField(max_length=255, blank=True)
     body = models.TextField()
     # Emails only: who it went to, and the error when sending failed.
@@ -140,7 +172,23 @@ class ClientMessage(models.Model):
 
     @property
     def failed(self):
-        return bool(self.error)
+        return bool(self.error) or self.state == self.FAILED
+
+    @property
+    def is_received(self):
+        return self.state == self.RECEIVED
+
+    @property
+    def is_draft(self):
+        return self.state == self.DRAFT
+
+    @property
+    def looks_like_unsubscribe(self):
+        """A reply asking us to stop: the app offers Do not contact (a person confirms)."""
+        if not self.is_received:
+            return False
+        first_lines = ' '.join(self.body.strip().lower().splitlines()[:3])[:300]
+        return any(word in first_lines for word in ('unsubscribe', 'stop', 'remove me', 'do not contact', "don't contact"))
 
 
 def messages_visible_to(user, client):

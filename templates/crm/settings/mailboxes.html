@@ -1,0 +1,73 @@
+{% extends "crm/settings/_layout.html" %}
+
+{% block page_title %}Mailboxes{% endblock %}
+
+{% block settings_content %}
+{% with field="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-sm text-zinc-100 focus:border-border-strong focus:outline-none" %}
+<section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
+    <div class="px-5 py-4 border-b border-border-subtle flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-3 min-w-[12rem] flex-1">
+            <span class="mt-0.5 w-8 h-8 flex-shrink-0 rounded-control bg-elevated border border-border-subtle flex items-center justify-center"><i data-lucide="mail" class="w-4 h-4 text-zinc-400"></i></span>
+            <div>
+                <h2 class="text-sm font-medium text-zinc-100">Mailboxes</h2>
+                <p class="text-xs text-zinc-500 mt-0.5">Google mailboxes lead emails go out from. The CRM reads only the threads it started, labels them "CRM" in Gmail, and shows the replies on the lead.</p>
+            </div>
+        </div>
+        {% if configured %}
+        <form method="post" action="{% url 'mailbox_connect' %}">{% csrf_token %}
+            <button type="submit" class="inline-flex items-center gap-1.5 bg-accent text-on-accent px-3 py-1.5 rounded-control text-xs font-medium hover:bg-accent-hover transition-colors"><i data-lucide="plus" class="w-3.5 h-3.5"></i>Connect Google</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if mailbox_error %}<p class="px-5 pt-4 text-sm text-error">{{ mailbox_error }}</p>{% endif %}
+    {% if not configured %}
+    <div class="px-5 py-4 text-sm text-zinc-400 space-y-1">
+        <p>Set <code class="text-zinc-200">GOOGLE_OAUTH_CLIENT_ID</code> and <code class="text-zinc-200">GOOGLE_OAUTH_CLIENT_SECRET</code> in Dokploy, then redeploy.</p>
+        <p>The Google OAuth client's redirect URI must be <code class="text-zinc-200 break-all">{{ callback_url }}</code>.</p>
+    </div>
+    {% endif %}
+    {% if mailboxes %}
+    <div class="overflow-x-auto">
+    <table class="w-full">
+        <thead class="border-b border-border-subtle">
+            <tr class="text-left text-xs text-zinc-500 uppercase tracking-wider">
+                <th class="px-5 py-2 font-medium">Mailbox</th>
+                <th class="px-3 py-2 font-medium">Name shown</th>
+                <th class="px-3 py-2 font-medium">Status</th>
+                <th class="px-3 py-2 font-medium">Default</th>
+                <th class="px-5 py-2 font-medium w-40"></th>
+            </tr>
+        </thead>
+        <tbody class="divide-y divide-border-subtle">
+            {% for mailbox in mailboxes %}
+            <tr>
+                <td class="px-5 py-2 text-sm text-zinc-100">{{ mailbox.email }}</td>
+                <td class="px-3 py-2">
+                    <form id="mailbox-{{ mailbox.pk }}" method="post" action="{% url 'mailbox_edit' mailbox.pk %}">{% csrf_token %}</form>
+                    <input form="mailbox-{{ mailbox.pk }}" type="text" name="display_name" value="{{ mailbox.display_name }}" maxlength="100" placeholder="Lex · Web FTL" aria-label="Name shown" class="w-full {{ field }}">
+                </td>
+                <td class="px-3 py-2 text-sm">
+                    {% if mailbox.last_error %}<span class="text-error" title="{{ mailbox.last_error }}">● Error</span><div class="text-xs text-zinc-500 max-w-xs truncate">{{ mailbox.last_error }}</div>
+                    {% else %}<span class="text-success">● Connected</span>{% endif %}
+                    <div class="text-xs text-zinc-500">{% if mailbox.last_synced_at %}replies checked {{ mailbox.last_synced_at|timesince }} ago{% else %}not checked yet{% endif %}{% if mailbox.queued %} · {{ mailbox.queued }} queued{% endif %}</div>
+                </td>
+                <td class="px-3 py-2"><input form="mailbox-{{ mailbox.pk }}" type="checkbox" name="is_default" value="1" {% if mailbox.is_default %}checked{% endif %} aria-label="Default" class="w-4 h-4 bg-elevated border-border-subtle rounded"></td>
+                <td class="px-5 py-2 text-right whitespace-nowrap">
+                    <button form="mailbox-{{ mailbox.pk }}" type="submit" class="text-xs text-zinc-300 hover:text-zinc-50">Save</button>
+                    <form method="post" action="{% url 'mailbox_disconnect' mailbox.pk %}" class="inline ml-3" onsubmit="return confirm('Disconnect {{ mailbox.email }}? Queued emails go back to draft.')">
+                        {% csrf_token %}
+                        <button type="submit" class="text-xs text-zinc-500 hover:text-error transition-colors">Disconnect</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% elif configured %}
+    <p class="px-5 py-4 text-sm text-zinc-500">No mailbox yet. Connect Google opens Google's sign-in: pick the mailbox and allow the CRM to send and read mail.</p>
+    {% endif %}
+    <p class="px-5 py-3 border-t border-border-subtle text-xs text-zinc-500">The token is stored encrypted; Disconnect deletes it. Leads use the default mailbox unless their Send from says otherwise. Replies are read and the queue is sent by <code>manage.py run_mailboxes</code>, every 2 minutes.</p>
+</section>
+{% endwith %}
+{% endblock %}

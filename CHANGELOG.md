@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.51.0] - 2026-12-12
+
+Emails to leads from a Google Workspace mailbox: drafts to review, a send queue inside a sending window, replies back on the lead. Three migrations (crm: sending settings on the company and the new Mailbox table; clients: email states and Gmail ids on client messages; leads: "Send from" on leads and two more Automatically triggers). No new dependencies (Gmail is called with httpx, already installed).
+
+**Dokploy:** set `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (the Google Cloud OAuth web client, redirect `https://crm-v2.webftl.com/settings/mailboxes/callback/`), and add a schedule every two minutes (`*/2 * * * *`) running `python manage.py run_mailboxes`.
+
+### Added
+- **Settings > Mailboxes**: Connect Google signs in a Workspace mailbox (scope `gmail.modify`) and stores its refresh token encrypted. Several mailboxes; one is the default; a display name for the From line; Disconnect forgets the token and puts its queued emails back to draft. Each email the CRM sends or reads gets the **CRM** label in Gmail, so CRM emails stand apart from the rest
+- **Settings > Sending**: days, hours and time zone when queued emails may go out, a daily limit per mailbox (default 20) and a random gap between two emails (default 1–3 minutes)
+- **Email card on the lead page**: a draft (from an app or Write email) with To, Send from, subject and text, saved as you type. **Queue** puts it at the back of the queue, **Send first** at the front, **Skip** drops it, **Do not contact** flags the lead and blocks its address. After each one the next lead with a draft opens, and J/K walk the drafts; the leads list has an Email filter (Drafts, Unread replies)
+- **Send from** on a lead picks the mailbox for it (else the default)
+- **Replies come back**: every two minutes the CRM reads new mail in the threads it started, stores replies on the lead (quoted text cut off), marks out-of-office answers, and turns a bounce into a failed email plus a do-not-contact entry. An answer you write in Gmail itself is logged too. Unread replies show as a number next to Leads in the sidebar; **Reply** on the lead page answers at once in the same thread
+- **Lead statuses > Automatically** gains "Moves here when the first email is sent" and "Moves here when they reply": the lead moves there by itself, only forward and only while open
+- Sent emails carry the company's legal name and address under the text and a `List-Unsubscribe` header
+- Import and MCP: `draft` on `POST /api/leads/import`, `draft_subject`/`draft_body` on `create_lead`, new tool `save_lead_draft`; `get_lead` shows the draft, the emails and the replies. Agents only write drafts; nothing is sent without a person pressing Queue
+
 ## [0.50.0] - 2026-12-12
 
 Leads from other apps: an import API, labels, do-not-contact, and Leads permissions for connected agents. Two migrations in `leads`: new tables for lead labels and the do-not-contact list, new fields on leads (labels, Do not contact) and lead statuses (Automatically); the second adds the Leads scopes to apps already connected, so they keep access to everything. Nothing to set in Dokploy, no new dependencies.

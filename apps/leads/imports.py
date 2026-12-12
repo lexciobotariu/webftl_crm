@@ -160,6 +160,17 @@ def _clean(data):
     cleaned['about'] = about.strip()
     cleaned['source'] = source.strip()[:50]
     cleaned['labels'] = [label.strip()[:50] for label in labels if label.strip()]
+    draft = data.get('draft')
+    if draft is not None:
+        if not isinstance(draft, dict) or set(draft) - {'subject', 'body'}:
+            raise ValidationError('draft must be {"subject": ..., "body": ...}.')
+        subject, body = draft.get('subject') or '', draft.get('body') or ''
+        if not isinstance(subject, str) or not isinstance(body, str) or not subject.strip() or not body.strip():
+            raise ValidationError('draft needs a subject and a body (text).')
+        if len(subject) > 255:
+            raise ValidationError('draft subject is longer than 255 characters.')
+        draft = {'subject': subject, 'body': body}
+    cleaned['draft'] = draft
     return cleaned
 
 
@@ -181,19 +192,40 @@ def _source(name):
     return source or LeadSource.objects.create(name=name, position=LeadSource.objects.count())
 
 
-def _result(lead, *, created, skipped=None):
+def _result(lead, *, created, skipped=None, draft=None):
     return {
         'lead_id': lead.pk if lead else None,
         'created': created,
         'status': lead.status.name if lead else None,
         'skipped': skipped,
+        'draft_id': draft.pk if draft else None,
     }
+
+
+def _add_draft(lead, cleaned, user):
+    """The app's email for the lead, as a draft to review, only if nothing was written to them yet."""
+    from apps.clients.models import ClientMessage
+    from apps.crm import outbox
+    from apps.tasks.sources import current_name
+
+    if not cleaned['draft'] or not lead.email or lead.is_converted or lead.do_not_contact:
+        return None
+    if lead.messages.filter(state__in=outbox.OUTREACH_STATES).exists() or lead.messages.filter(
+        state=ClientMessage.SKIPPED,
+    ).exists():
+        return None
+    return outbox.create_draft(
+        lead, subject=cleaned['draft']['subject'], body=cleaned['draft']['body'], user=user,
+        via=current_name() or 'an app',
+    )
 
 
 def import_lead(user, data):
     """Create the lead ``data`` describes, or bring the matching one up to date.
 
-    Returns ``{'lead_id', 'created', 'status', 'skipped'}``. ``skipped`` is
+    Returns ``{'lead_id', 'created', 'status', 'skipped', 'draft_id'}``.
+    ``data['draft']`` (``{subject, body}``) becomes a draft to review when
+    nothing was written to the lead yet. ``skipped`` is
     ``'blocked'`` (the address or domain is on the do-not-contact list),
     ``'do_not_contact'`` (the lead is flagged) or ``'existing_client'``; then
     nothing changed. Raises ValidationError for bad data, PermissionDenied
@@ -214,7 +246,7 @@ def import_lead(user, data):
             if lead.do_not_contact:
                 return _result(lead, created=False, skipped=SKIPPED_DO_NOT_CONTACT)
             _update(lead, cleaned, user)
-            return _result(lead, created=False)
+            return _result(lead, created=False, draft=_add_draft(lead, cleaned, user))
         if find_client(domain, cleaned['email']) is not None:
             return _result(None, created=False, skipped=SKIPPED_CLIENT)
         status = LeadStatus.for_imports()
@@ -234,7 +266,7 @@ def import_lead(user, data):
             created_by=user,
         )
         lead.labels.add(*_labels(cleaned['labels']))
-        return _result(lead, created=True)
+        return _result(lead, created=True, draft=_add_draft(lead, cleaned, user))
 
 
 def _update(lead, cleaned, user):

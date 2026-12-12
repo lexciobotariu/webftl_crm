@@ -4,6 +4,7 @@ Everything needs the Leads module (``access_leads``); everyone with it sees
 every lead. Estimates for a lead also need the invoices permissions, and
 converting needs ``clients_create``. Deleting a lead is for admins.
 """
+import json
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -82,6 +83,10 @@ def _filtered(request, leads):
         leads = leads.filter(assignee_id=assignee)
     if request.GET.get('follow_up') == 'due':
         leads = leads.filter(next_follow_up__lte=timezone.localdate(), client__isnull=True)
+    if request.GET.get('email') == 'draft':
+        leads = leads.filter(messages__state=ClientMessage.DRAFT, client__isnull=True).distinct()
+    elif request.GET.get('email') == 'unread':
+        leads = leads.filter(messages__state=ClientMessage.RECEIVED, messages__read_at__isnull=True).distinct()
     return leads, query
 
 
@@ -116,6 +121,7 @@ def lead_list(request):
         'labels': LeadLabel.objects.all(),
         'label': request.GET.get('label', ''),
         'follow_up': request.GET.get('follow_up', ''),
+        'email': request.GET.get('email', ''),
         'today': timezone.localdate(),
         'can_estimate': request.user.has_app_permission('access_invoices')
         and request.user.has_app_permission('invoices_create'),
@@ -191,10 +197,40 @@ def lead_detail(request, pk):
         from apps.invoices.models import visible_estimates
 
         estimates = visible_estimates(user).filter(lead=lead).order_by('-number')
-    messages = ClientMessage.objects.filter(lead=lead).select_related('author', 'estimate')
+    from apps.crm import outbox
+    from apps.crm.models import Company, Mailbox
+
+    ClientMessage.objects.filter(lead=lead, state=ClientMessage.RECEIVED, read_at__isnull=True).update(
+        read_at=timezone.now(),
+    )
+    messages = (
+        ClientMessage.objects.filter(lead=lead).exclude(state=ClientMessage.DRAFT)
+        .select_related('author', 'estimate', 'mailbox').order_by('-created_at', '-pk')
+    )
     if not can_see_estimates:
         messages = messages.filter(estimate__isnull=True)
+    draft = lead.open_draft
+    queue_ids = review_queue()
+    position = queue_ids.index(lead.pk) if lead.pk in queue_ids else None
+    company = Company.load()
+    mailbox = (draft.mailbox if draft and draft.mailbox else None) or outbox.lead_mailbox(lead)
     return render(request, 'leads/lead_detail.html', {
+        'draft': draft,
+        'mailboxes': Mailbox.objects.all(),
+        'sending_mailbox': mailbox,
+        'sent_today': outbox.sent_today(mailbox, company) if mailbox else 0,
+        'company': company,
+        'in_window': outbox.in_window(company),
+        'next_window': outbox.next_window_start(company),
+        'review_count': len(queue_ids),
+        'review_position': position + 1 if position is not None else None,
+        'review_prev': queue_ids[position - 1] if position else None,
+        'review_next': queue_ids[position + 1] if position is not None and position + 1 < len(queue_ids) else (
+            queue_ids[0] if position is None and queue_ids else None
+        ),
+        'can_reply': bool(lead.email) and not lead.do_not_contact and Mailbox.objects.exists() and messages.filter(
+            state__in=(ClientMessage.SENT, ClientMessage.RECEIVED),
+        ).exclude(gmail_thread_id='').exists(),
         'lead': lead,
         'statuses': LeadStatus.objects.all(),
         'estimates': estimates,
@@ -327,3 +363,123 @@ def lead_convert(request, pk):
         'can_project': can_project,
         'project_estimate': project_estimate,
     })
+
+
+# --- Emails from a connected mailbox ------------------------------------------------
+
+
+def review_queue():
+    """Leads with a draft to review, oldest draft first (J/K and "next after Queue")."""
+    ids = ClientMessage.objects.filter(
+        state=ClientMessage.DRAFT, lead__isnull=False, lead__client__isnull=True,
+    ).order_by('pk').values_list('lead_id', flat=True)
+    return list(dict.fromkeys(ids))
+
+
+def _after(lead_pk, before):
+    """Where to go once ``lead_pk``'s draft is handled: the next lead to review, else the lead."""
+    remaining = review_queue()
+    if before and lead_pk in before:
+        later = [pk for pk in before[before.index(lead_pk) + 1:] if pk in remaining]
+        if later:
+            return reverse('lead_detail', args=[later[0]])
+    if remaining:
+        return reverse('lead_detail', args=[remaining[0]])
+    return reverse('lead_detail', args=[lead_pk])
+
+
+def _draft_or_404(lead, message_pk):
+    return get_object_or_404(ClientMessage, pk=message_pk, lead=lead)
+
+
+@login_required
+@require_permission('access_leads')
+@require_POST
+def lead_email_new(request, pk):
+    """"Write email": an empty draft to the lead (or the one already open)."""
+    from apps.crm import outbox
+
+    lead = _lead_or_404(request.user, pk)
+    if not lead.open_draft:
+        outbox.create_draft(lead, subject='', body='', user=request.user)
+    return _redirect(reverse('lead_detail', args=[lead.pk]) + '#lead-draft')
+
+
+@login_required
+@require_permission('access_leads')
+@require_POST
+def lead_email_save(request, pk, message_pk):
+    """Autosave of the draft card."""
+    from apps.crm import outbox
+    from apps.crm.models import Mailbox
+
+    lead = _lead_or_404(request.user, pk)
+    message = _draft_or_404(lead, message_pk)
+    raw_mailbox = request.POST.get('mailbox', '')
+    mailbox = Mailbox.objects.filter(pk=raw_mailbox).first() if raw_mailbox.isdigit() else None
+    try:
+        outbox.update_draft(
+            message, subject=request.POST.get('subject'), body=request.POST.get('body'),
+            recipients=request.POST.get('recipients'), mailbox=mailbox,
+        )
+    except ValidationError as exc:
+        return HttpResponse(exc.messages[0], status=400)
+    return HttpResponse(f'Saved {timezone.localtime():%H:%M}')
+
+
+@login_required
+@require_permission('access_leads')
+@require_POST
+def lead_email_action(request, pk, message_pk, action):
+    """Queue, Send first, Skip, Do not contact, or take a queued email back to draft."""
+    from apps.crm import outbox
+
+    lead = _lead_or_404(request.user, pk)
+    message = _draft_or_404(lead, message_pk)
+    before = review_queue()
+    try:
+        if message.state == ClientMessage.DRAFT and ('subject' in request.POST or 'body' in request.POST):
+            outbox.update_draft(message, subject=request.POST.get('subject'), body=request.POST.get('body'),
+                                recipients=request.POST.get('recipients'))
+        if action in ('queue', 'first'):
+            outbox.queue(message, user=request.user, first=action == 'first')
+            note = 'Queued: it goes out first.' if action == 'first' else 'Queued.'
+        elif action == 'skip':
+            outbox.skip(message)
+            note = 'Skipped.'
+        elif action == 'block':
+            imports.mark_do_not_contact(lead, reason=request.POST.get('reason', '') or 'Do not contact', user=request.user)
+            outbox.skip(message)
+            note = f'{lead.name} will not be contacted.'
+        elif action == 'unqueue':
+            outbox.unqueue(message)
+            note = 'Back to draft.'
+        else:
+            return HttpResponse('Unknown action.', status=400)
+    except ValidationError as exc:
+        return HttpResponse(exc.messages[0], status=400)
+    url = _after(lead.pk, before) if action != 'unqueue' else reverse('lead_detail', args=[lead.pk])
+    response = _redirect(url)
+    response['HX-Trigger'] = json.dumps({'infoToast': {'target': 'body', 'message': note}})
+    return response
+
+
+@login_required
+@require_permission('access_leads')
+@require_POST
+def lead_reply(request, pk):
+    """Reply at once in the lead's Gmail thread."""
+    from apps.crm import outbox
+    from apps.crm.gmail import GmailError
+
+    lead = _lead_or_404(request.user, pk)
+    body = request.POST.get('body', '').strip()
+    if not body:
+        return HttpResponse('Write the reply first.', status=400)
+    try:
+        outbox.reply(lead, user=request.user, body=body)
+    except ValidationError as exc:
+        return HttpResponse(exc.messages[0], status=400)
+    except GmailError as exc:
+        return HttpResponse(f'Not sent: {exc}', status=400)
+    return _redirect(reverse('lead_detail', args=[lead.pk]))

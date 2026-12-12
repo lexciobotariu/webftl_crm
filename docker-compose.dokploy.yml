@@ -36,6 +36,8 @@ services:
       REQUIRE_ADMIN_2FA: ${REQUIRE_ADMIN_2FA:-True}
       # Any MCP agent may register itself (True); False = only Claude, loopback and MCP_EXTRA_REDIRECT_URIS.
       MCP_PUBLIC_REGISTRATION: ${MCP_PUBLIC_REGISTRATION:-True}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
       # Callback addresses always accepted, comma-separated (optional; needed only when the above is False).
       MCP_EXTRA_REDIRECT_URIS: ${MCP_EXTRA_REDIRECT_URIS:-}
       # Desktop app schemes accepted as callbacks besides http(s), comma-separated.

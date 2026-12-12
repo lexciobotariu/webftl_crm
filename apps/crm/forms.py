@@ -282,3 +282,56 @@ class BankAccountForm(forms.ModelForm):
 
     def clean_iban(self):
         return self._compact('iban')
+
+
+WEEKDAYS = [('0', 'Mon'), ('1', 'Tue'), ('2', 'Wed'), ('3', 'Thu'), ('4', 'Fri'), ('5', 'Sat'), ('6', 'Sun')]
+
+
+class SendingForm(forms.ModelForm):
+    """Settings > Sending: when queued lead emails may go out."""
+
+    days = forms.MultipleChoiceField(choices=WEEKDAYS, widget=forms.CheckboxSelectMultiple, required=False)
+
+    class Meta:
+        model = Company
+        fields = ['send_start', 'send_end', 'send_timezone', 'daily_send_limit', 'send_gap_min', 'send_gap_max']
+        labels = {
+            'send_start': 'From', 'send_end': 'To', 'send_timezone': 'Time zone',
+            'daily_send_limit': 'Daily limit per mailbox', 'send_gap_min': 'Gap from (minutes)',
+            'send_gap_max': 'Gap to (minutes)',
+        }
+        widgets = {
+            'send_start': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
+            'send_end': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        import zoneinfo
+
+        zones = sorted(zoneinfo.available_timezones())
+        self.fields['send_timezone'] = forms.ChoiceField(choices=[(zone, zone) for zone in zones], label='Time zone')
+        self.fields['days'].initial = [day for day in self.instance.send_days.split(',') if day]
+        for name, field in self.fields.items():
+            if name != 'days':
+                field.widget.attrs.setdefault('class', INPUT_CLASSES)
+        for name in ('daily_send_limit', 'send_gap_min', 'send_gap_max'):
+            self.fields[name].widget.attrs.update(min='0', max='500' if name == 'daily_send_limit' else '120')
+
+    def clean(self):
+        cleaned = super().clean()
+        start, end = cleaned.get('send_start'), cleaned.get('send_end')
+        if start and end and start >= end:
+            self.add_error('send_end', 'End after the start.')
+        low, high = cleaned.get('send_gap_min'), cleaned.get('send_gap_max')
+        if low is not None and high is not None and low > high:
+            self.add_error('send_gap_max', 'At least the "from" gap.')
+        return cleaned
+
+    def save(self, commit=True):
+        self.instance.send_days = ','.join(sorted(self.cleaned_data['days']))
+        return super().save(commit)
+
+
+class MailboxForm(forms.Form):
+    display_name = forms.CharField(max_length=100, required=False)
