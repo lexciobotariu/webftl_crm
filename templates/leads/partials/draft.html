@@ -45,7 +45,7 @@
         <div>
             <label for="draft-body" class="block text-xs uppercase tracking-wide text-zinc-500 mb-1.5">Message</label>
             <textarea id="draft-body" name="body" rows="12" class="{{ input }} leading-relaxed">{{ draft.body }}</textarea>
-            {% if company.legal_name %}<p class="mt-1 text-xs text-zinc-600">Sent with “{{ company.legal_name }}{% if company.address %}, {{ company.address|linebreaksbr|striptags }}{% endif %}” at the end, unless the message already names it.</p>{% endif %}
+            {% if company.email_footer.strip %}<p class="mt-1 text-xs text-zinc-600 whitespace-pre-line">Footer added when sent: “{{ company.email_footer.strip }}”. Change it in Settings &gt; Sending.</p>{% endif %}
         </div>
         <div class="flex flex-wrap items-center gap-2 pt-1">
             <button id="draft-queue" type="button" hx-post="{% url 'lead_email_action' lead.pk draft.pk 'queue' %}" hx-include="#draft-form" hx-swap="none"

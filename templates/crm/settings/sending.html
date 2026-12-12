@@ -24,6 +24,8 @@
                 {% include "crm/settings/_field.html" with field=form.send_gap_min %}
                 {% include "crm/settings/_field.html" with field=form.send_gap_max %}
             </div>
+            {% include "crm/settings/_field.html" with field=form.email_footer %}
+            <p class="text-xs text-zinc-500">The footer goes under every lead email, after “--”, unless the message already contains it. UK law asks business email to say who sends it and how to reach them: a brand name, an email and a website are enough. Leave it empty to add nothing.</p>
             <p class="text-xs text-zinc-500">Start low on a mailbox that has not sent cold email before (20 a day), and raise the limit week by week.</p>
         </div>
         <div class="px-5 py-3 border-t border-border-subtle bg-panel/60 flex items-center gap-3">

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.53.1] - 2026-12-12
+
+One migration in `crm` (adds `Company.email_footer`, empty). No new dependencies, nothing to set in Dokploy.
+
+### Changed
+- Lead emails no longer get the Settings > Company legal name and address added at the end. The footer is now its own field, **Email footer** in Settings > Sending (for example "WebFTL · contact@webftl.com · webftl.com"). It is added after "--" unless the message already contains it; empty adds nothing. Invoices are untouched.
+- The note under the draft shows the footer that will be added, instead of the old unclear sentence.
+
 ## [0.53.0] - 2026-12-12
 
 One migration in `leads` (lead status and label colours become hex; the six named colours are converted to the same shades, so nothing looks different). No new dependencies, nothing to set in Dokploy.

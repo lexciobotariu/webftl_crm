@@ -52,6 +52,7 @@ class Company(models.Model):
     daily_send_limit = models.PositiveIntegerField(default=20)
     send_gap_min = models.PositiveIntegerField(default=1)
     send_gap_max = models.PositiveIntegerField(default=3)
+    email_footer = models.TextField(blank=True, help_text='Added under every lead email; empty adds nothing.')
 
     class Meta:
         verbose_name_plural = 'company'
