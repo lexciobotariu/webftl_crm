@@ -151,6 +151,13 @@ class ClientMessage(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
     is_auto_reply = models.BooleanField(default=False, db_default=False)
     is_bounce = models.BooleanField(default=False, db_default=False)
+    # Drafts from an email template: which one, the values for its variables, and
+    # whether a person changed the text since (then the template no longer rewrites it).
+    template = models.ForeignKey(
+        'crm.EmailTemplate', on_delete=models.SET_NULL, null=True, blank=True, related_name='messages',
+    )
+    variables = models.JSONField(default=dict, blank=True, db_default={})
+    template_edited = models.BooleanField(default=False, db_default=False)
     # The connected app that wrote a draft ("Social audit"), empty when a person did.
     created_via = models.CharField(max_length=100, blank=True)
     subject = models.CharField(max_length=255, blank=True)

@@ -1,4 +1,5 @@
 {% extends "crm/settings/_layout.html" %}
+{% load tz %}
 
 {% block page_title %}Sending{% endblock %}
 
@@ -8,7 +9,7 @@
     <form method="post" action="{% url 'settings_sending' %}">
         {% csrf_token %}
         <div class="p-5 space-y-4">
-            <p class="text-sm text-zinc-400">{% if in_window %}Sending now: inside the window.{% elif next_window %}Next window: {{ next_window|date:"D j M, H:i" }} ({{ form.instance.send_timezone }}).{% else %}No day ticked: nothing goes out.{% endif %}</p>
+            <p class="text-sm text-zinc-400">{% if in_window %}Sending now: inside the window.{% elif next_window %}Next window: {{ next_window|timezone:form.instance.send_timezone|date:"D j M, H:i" }} ({{ form.instance.send_timezone }}).{% else %}No day ticked: nothing goes out.{% endif %}</p>
             <fieldset>
                 <legend class="block text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">Days</legend>
                 <div class="flex flex-wrap gap-3">

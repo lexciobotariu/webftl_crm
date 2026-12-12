@@ -31,6 +31,7 @@ SECTIONS = (
     ('Email', (
         ('settings_mailboxes', 'Mailboxes', 'mail'),
         ('settings_sending', 'Sending', 'send'),
+        ('settings_email_templates', 'Email templates', 'file-text'),
     )),
     ('Integrations', (
         ('settings_storage', 'File storage', 'hard-drive'),

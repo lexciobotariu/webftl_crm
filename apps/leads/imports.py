@@ -171,7 +171,33 @@ def _clean(data):
             raise ValidationError('draft subject is longer than 255 characters.')
         draft = {'subject': subject, 'body': body}
     cleaned['draft'] = draft
+    cleaned['template'], cleaned['variables'] = _template(data)
+    if draft is not None and cleaned['template'] is not None:
+        raise ValidationError('Send either draft or template, not both.')
     return cleaned
+
+
+def _template(data):
+    """The email template the app names, and the values for its variables."""
+    from apps.crm import templating
+    from apps.crm.models import EmailTemplate
+
+    key, raw = data.get('template'), data.get('variables')
+    try:
+        variables = templating.clean_variables(raw)
+    except ValueError as error:
+        raise ValidationError(str(error)) from None
+    if key in (None, ''):
+        if variables:
+            raise ValidationError('variables need a template.')
+        return None, {}
+    if not isinstance(key, str):
+        raise ValidationError('template must be the key of an email template, like "inactive".')
+    template = EmailTemplate.objects.filter(key=key.strip(), is_active=True).first()
+    if template is None:
+        keys = ', '.join(EmailTemplate.objects.filter(is_active=True).values_list('key', flat=True)) or 'none yet'
+        raise ValidationError(f'No active email template {key!r}. Active templates: {keys}.')
+    return template, variables
 
 
 def _labels(names):
@@ -192,40 +218,59 @@ def _source(name):
     return source or LeadSource.objects.create(name=name, position=LeadSource.objects.count())
 
 
-def _result(lead, *, created, skipped=None, draft=None):
-    return {
+def _result(lead, *, created, skipped=None, draft=(None, None)):
+    message, missing = draft
+    result = {
         'lead_id': lead.pk if lead else None,
         'created': created,
         'status': lead.status.name if lead else None,
         'skipped': skipped,
-        'draft_id': draft.pk if draft else None,
+        'draft_id': message.pk if message else None,
     }
+    if missing:
+        result['missing_variables'] = missing
+    return result
 
 
 def _add_draft(lead, cleaned, user):
     """The app's email for the lead, as a draft to review, only if nothing was written to them yet."""
     from apps.clients.models import ClientMessage
-    from apps.crm import outbox
+    from apps.crm import outbox, templating
     from apps.tasks.sources import current_name
 
-    if not cleaned['draft'] or not lead.email or lead.is_converted or lead.do_not_contact:
-        return None
+    nothing = (None, None)
+    if not (cleaned['draft'] or cleaned['template']) or not lead.email or lead.is_converted or lead.do_not_contact:
+        return nothing
     if lead.messages.filter(state__in=outbox.OUTREACH_STATES).exists() or lead.messages.filter(
         state=ClientMessage.SKIPPED,
     ).exists():
-        return None
+        return nothing
+    via = current_name() or 'an app'
+    if cleaned['template'] is not None:
+        try:
+            return outbox.create_draft_from_template(
+                lead, cleaned['template'], variables=cleaned['variables'], user=user, via=via,
+            ), None
+        except templating.MissingVariables as error:
+            # No email with a gap in it: the lead says what was missing instead.
+            LeadNote.objects.create(
+                lead=lead, author=user,
+                body=f'No draft from the email template "{cleaned["template"].name}". Missing: {", ".join(error.names)}.',
+            )
+            return None, error.names
     return outbox.create_draft(
-        lead, subject=cleaned['draft']['subject'], body=cleaned['draft']['body'], user=user,
-        via=current_name() or 'an app',
-    )
+        lead, subject=cleaned['draft']['subject'], body=cleaned['draft']['body'], user=user, via=via,
+    ), None
 
 
 def import_lead(user, data):
     """Create the lead ``data`` describes, or bring the matching one up to date.
 
-    Returns ``{'lead_id', 'created', 'status', 'skipped', 'draft_id'}``.
-    ``data['draft']`` (``{subject, body}``) becomes a draft to review when
-    nothing was written to the lead yet. ``skipped`` is
+    Returns ``{'lead_id', 'created', 'status', 'skipped', 'draft_id'}``, plus
+    ``missing_variables`` when the template could not be filled in.
+    ``data['draft']`` (``{subject, body}``), or ``data['template']`` (a key)
+    with ``data['variables']``, becomes a draft to review when nothing was
+    written to the lead yet. ``skipped`` is
     ``'blocked'`` (the address or domain is on the do-not-contact list),
     ``'do_not_contact'`` (the lead is flagged) or ``'existing_client'``; then
     nothing changed. Raises ValidationError for bad data, PermissionDenied

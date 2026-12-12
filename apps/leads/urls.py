@@ -14,6 +14,7 @@ urlpatterns = [
     path('<int:pk>/delete/', views.lead_delete, name='lead_delete'),
     path('<int:pk>/email/', views.lead_email_new, name='lead_email_new'),
     path('<int:pk>/email/<int:message_pk>/', views.lead_email_save, name='lead_email_save'),
+    path('<int:pk>/email/<int:message_pk>/template/', views.lead_email_template, name='lead_email_template'),
     path('<int:pk>/email/<int:message_pk>/<str:action>/', views.lead_email_action, name='lead_email_action'),
     path('<int:pk>/reply/', views.lead_reply, name='lead_reply'),
 ]

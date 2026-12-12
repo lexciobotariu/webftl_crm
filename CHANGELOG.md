@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.52.0] - 2026-12-12
+
+Email templates for lead emails: written once in the CRM, filled in per lead. Two migrations (crm: the EmailTemplate table; clients: template, variables and "edited" on client messages). No new dependencies, nothing to set in Dokploy.
+
+### Added
+- **Settings > Email templates**: name, key (what apps send), subject and message, Active. Each shows drafts waiting, emails sent, real replies (not out-of-office or bounces) and the reply rate. A template already used is kept as inactive instead of deleted
+- Template syntax: `{{company}}` (the lead's name without Ltd/Limited), `{{first_name}}`, `{{contact_name}}`, `{{website}}`, any variable an app sends (`{{finding}}`); `{{#review_ps}}…{{/review_ps}}` shows a part only when the variable has a value; `{Hi|Hello|Hi there}` picks one wording, always the same for a given lead. A variable outside a block with no value means no draft (the lead gets a "Missing: …" note), so no email goes out with a gap
+- **Preview** on the template page with a real lead and the values its app sent, and "Spin again" for another combination
+- **Template dropdown on the draft**: rewrites the draft from the chosen template, keeping the variables. Saving a template rewrites its drafts nobody has edited; drafts changed by hand stay as they are (marked "edited")
+- Import and MCP: `template` + `variables` on `POST /api/leads/import` and `create_lead`, the same on `save_lead_draft`, and the new tool `list_email_templates`
+
+### Fixed
+- The next sending time on the lead page, the draft and Settings > Sending is shown in the sending time zone it is labelled with (it was shown in the server's time zone)
+
 ## [0.51.0] - 2026-12-12
 
 Emails to leads from a Google Workspace mailbox: drafts to review, a send queue inside a sending window, replies back on the lead. Three migrations (crm: sending settings on the company and the new Mailbox table; clients: email states and Gmail ids on client messages; leads: "Send from" on leads and two more Automatically triggers). No new dependencies (Gmail is called with httpx, already installed).

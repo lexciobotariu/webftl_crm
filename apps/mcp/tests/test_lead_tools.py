@@ -123,8 +123,61 @@ class TestDraftTools:
         assert data['draft']['subject'] == 'Your Facebook'
 
         saved = ok(leads_mcp.call('save_lead_draft', lead=created['lead_id'], subject='New', body='Text'))
-        assert saved['draft'] == {'id': created['draft_id'], 'subject': 'New', 'body': 'Text', 'to': 'info@roof.co.uk'}
+        assert saved['draft'] == {
+            'id': created['draft_id'], 'subject': 'New', 'body': 'Text', 'to': 'info@roof.co.uk',
+            'template': None, 'variables': {},
+        }
 
     def test_no_draft_for_do_not_contact(self, leads_mcp):
         lead = LeadFactory(email='a@b.co.uk', do_not_contact=True)
         assert 'do not contact' in refused(leads_mcp.call('save_lead_draft', lead=lead.pk, subject='a', body='b')).lower()
+
+
+class TestTemplateTools:
+    @pytest.fixture
+    def template(self):
+        from apps.crm.models import EmailTemplate
+
+        return EmailTemplate.objects.create(
+            name='Inactive', key='inactive', subject='About {{company}}',
+            body='Hi{{#first_name}} {{first_name}}{{/first_name}},\n\n{{finding}}',
+        )
+
+    def test_list_and_create_from_template(self, leads_mcp, template):
+        listed = ok(leads_mcp.call('list_email_templates'))
+        assert listed['templates'][0]['key'] == 'inactive'
+        assert listed['templates'][0]['variables'] == ['company', 'first_name', 'finding']
+        created = ok(leads_mcp.call(
+            'create_lead', name='Roof Ltd', email='info@roof.co.uk', contact_name='Bob Smith',
+            template='inactive', variables={'finding': 'Facebook is quiet.'},
+        ))
+        draft = ok(leads_mcp.call('get_lead', lead=created['lead_id']))['draft']
+        assert draft['subject'] == 'About Roof' and draft['body'] == 'Hi Bob,\n\nFacebook is quiet.'
+        assert draft['template'] == 'inactive' and draft['variables'] == {'finding': 'Facebook is quiet.'}
+
+    def test_missing_variable_makes_no_draft(self, leads_mcp, template):
+        created = ok(leads_mcp.call('create_lead', name='Roof Ltd', email='info@roof.co.uk', template='inactive'))
+        assert created['draft_id'] is None and created['missing_variables'] == ['finding']
+        lead = Lead.objects.get(pk=created['lead_id'])
+        assert 'Missing: finding' in lead.lead_notes.get().body
+
+    def test_unknown_template_is_refused(self, leads_mcp, template):
+        assert 'inactive' in refused(leads_mcp.call('create_lead', name='X', email='a@x.co.uk', template='nope'))
+
+    def test_save_draft_from_template(self, leads_mcp, template):
+        lead = LeadFactory(name='Roof Ltd', email='a@roof.co.uk', contact_name='')
+        saved = ok(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive', variables={'finding': 'X.'}))
+        assert saved['draft']['body'] == 'Hi,\n\nX.'
+        assert 'needs' in refused(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive'))
+
+    def test_import_endpoint_takes_template(self, client, admin, template):
+        import json as _json
+
+        token = make_token(admin, scope=LEADS)
+        response = client.post(
+            '/api/leads/import', _json.dumps({'name': 'Roof', 'email': 'b@roof.co.uk', 'template': 'inactive',
+                                              'variables': {'finding': 'Y.'}}),
+            content_type='application/json', HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        assert response.status_code == 201, response.content
+        assert response.json()['draft_id']

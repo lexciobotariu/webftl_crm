@@ -31,7 +31,7 @@ class ToolError(Exception):
 
 @dataclass
 class Param:
-    type: str  # string, integer, boolean, date, string[] (date is a YYYY-MM-DD string)
+    type: str  # string, integer, boolean, date, string[], object (of strings; date is a YYYY-MM-DD string)
     description: str
     required: bool = False
     nullable: bool = False
@@ -42,6 +42,8 @@ class Param:
             schema = {'type': 'string', 'format': 'date'}
         elif self.type == 'string[]':
             schema = {'type': 'array', 'items': {'type': 'string'}}
+        elif self.type == 'object':
+            schema = {'type': 'object', 'additionalProperties': {'type': 'string'}}
         else:
             schema = {'type': self.type}
         if self.enum:
@@ -118,6 +120,10 @@ def _check_type(name, param, value):
         not isinstance(value, list) or not all(isinstance(item, str) for item in value)
     ):
         raise ToolError(f'{name} must be a list of strings.')
+    if kind == 'object' and (
+        not isinstance(value, dict) or not all(isinstance(item, str) for item in value.values())
+    ):
+        raise ToolError(f'{name} must be an object of strings, like {{"finding": "..."}}.')
     if param.enum and value not in param.enum:
         raise ToolError(f'{name} must be one of: {", ".join(param.enum)}.')
     if kind == 'date':

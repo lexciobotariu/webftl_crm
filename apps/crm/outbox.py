@@ -22,6 +22,7 @@ from django.utils import timezone
 
 from apps.clients.models import ClientMessage
 
+from . import templating
 from .gmail import Gmail, GmailError
 from .models import Company, Mailbox
 
@@ -47,18 +48,61 @@ def create_draft(lead, *, subject, body, user=None, via=''):
     )
 
 
+def create_draft_from_template(lead, template, *, variables=None, user=None, via=''):
+    """A draft written from ``template``. Raises MissingVariables or ValidationError."""
+    subject, body = templating.render_for_lead(template, lead, variables)
+    message = create_draft(lead, subject=subject, body=body, user=user, via=via)
+    message.template = template
+    message.variables = variables or {}
+    message.save(update_fields=['template', 'variables', 'updated_at'])
+    return message
+
+
+def apply_template(message, template):
+    """Rewrite a draft from ``template`` (None: keep the text, forget the template)."""
+    if message.state != ClientMessage.DRAFT:
+        raise ValidationError('Only a draft can be changed.')
+    if template is not None:
+        try:
+            message.subject, message.body = templating.render_for_lead(template, message.lead, message.variables)
+        except templating.MissingVariables as error:
+            raise ValidationError(f'{template.name} needs a value for: {", ".join(error.names)}.') from None
+    message.template = template
+    message.template_edited = False
+    message.save(update_fields=['subject', 'body', 'template', 'template_edited', 'updated_at'])
+    return message
+
+
+def rerender_drafts(template):
+    """After a template changed: rewrite its drafts nobody edited. Returns how many changed."""
+    changed = 0
+    for message in template.messages.filter(state=ClientMessage.DRAFT, template_edited=False).select_related('lead'):
+        if message.lead is None:
+            continue
+        try:
+            apply_template(message, template)
+            changed += 1
+        except ValidationError:
+            continue  # a variable it now needs is missing: keep the old text
+    return changed
+
+
 def update_draft(message, *, subject=None, body=None, recipients=None, mailbox=None):
     if message.state != ClientMessage.DRAFT:
         raise ValidationError('Only a draft can be changed.')
     fields = []
     for name, value in (('subject', subject), ('body', body), ('recipients', recipients)):
         if value is not None:
-            setattr(message, name, value.strip()[:255] if name != 'body' else value.strip())
+            value = value.strip()[:255] if name != 'body' else value.strip()
+            if name in ('subject', 'body') and message.template_id and value != getattr(message, name):
+                message.template_edited = True
+                fields.append('template_edited')
+            setattr(message, name, value)
             fields.append(name)
     if mailbox is not None:
         message.mailbox = mailbox
         fields.append('mailbox')
-    message.save(update_fields=[*fields, 'updated_at'])
+    message.save(update_fields=[*dict.fromkeys(fields), 'updated_at'])
     return message
 
 

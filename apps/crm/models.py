@@ -284,3 +284,27 @@ class Mailbox(models.Model):
     @classmethod
     def default(cls):
         return cls.objects.order_by('-is_default', 'pk').first()
+
+
+class EmailTemplate(models.Model):
+    """A lead email written once: variables ({{company}}), optional blocks ({{#x}}…{{/x}}) and spin ({Hi|Hello}).
+
+    Apps name it by ``key`` when they import a lead; drafts made from it keep
+    the variables, so switching template or editing it rewrites them.
+    See ``apps.crm.templating``.
+    """
+
+    name = models.CharField(max_length=100)
+    key = models.SlugField(max_length=50, unique=True, help_text='What apps send to pick it, like "inactive".')
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    is_active = models.BooleanField(default=True, db_default=True)
+    position = models.PositiveIntegerField(default=0, db_default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-is_active', 'position', 'name']
+
+    def __str__(self):
+        return self.name

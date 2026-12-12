@@ -1,6 +1,8 @@
+import re
+
 from django import forms
 
-from .models import BankAccount, Company, Currency
+from .models import BankAccount, Company, Currency, EmailTemplate
 from .storage import StorageCheckError, bucket_for, check_bucket
 
 
@@ -335,3 +337,35 @@ class SendingForm(forms.ModelForm):
 
 class MailboxForm(forms.Form):
     display_name = forms.CharField(max_length=100, required=False)
+
+
+class EmailTemplateForm(forms.ModelForm):
+    class Meta:
+        model = EmailTemplate
+        fields = ['name', 'key', 'subject', 'body', 'is_active']
+        labels = {'key': 'Key (for apps)', 'body': 'Message', 'is_active': 'Active'}
+        help_texts = {'key': 'What apps send to pick it, like "inactive". Letters, digits, - and _.'}
+        widgets = {'body': forms.Textarea(attrs={'rows': 16})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name != 'is_active':
+                field.widget.attrs.setdefault('class', INPUT_CLASSES)
+        for name in ('subject', 'body'):
+            self.fields[name].widget.attrs['class'] += ' font-mono'
+
+    def clean(self):
+        from . import templating
+
+        cleaned = super().clean()
+        for name in ('subject', 'body'):
+            text = cleaned.get(name) or ''
+            opened = re.findall(r'\{\{#\s*(\w+)\s*\}\}', text)
+            closed = re.findall(r'\{\{/\s*(\w+)\s*\}\}', text)
+            if sorted(opened) != sorted(closed):
+                self.add_error(name, 'Every {{#name}} block needs its {{/name}}.')
+            leftover = templating.BLOCK.sub('', templating.VARIABLE.sub('', templating.SPIN.sub('', text)))
+            if '{{' in leftover or '}}' in leftover:
+                self.add_error(name, 'Variables are written {{name}}: letters, digits and _.')
+        return cleaned

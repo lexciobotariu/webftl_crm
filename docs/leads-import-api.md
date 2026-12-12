@@ -21,7 +21,8 @@ The app connects like any MCP agent (OAuth 2.1 with PKCE, dynamic client registr
   "source": "Social audit",
   "labels": ["Tier 3"],
   "about": "Facebook gets the occasional post; no Instagram, TikTok or X. Last Google review four months ago.",
-  "draft": {"subject": "Your Facebook page", "body": "Hi Bob,\n\n..."}
+  "template": "inactive",
+  "variables": {"finding": "Your Facebook only gets the occasional post and I couldn't find you on Instagram, TikTok or X.", "review_ps": ""}
 }
 ```
 
@@ -39,4 +40,5 @@ Rules:
 - `skipped` is set and nothing changes when the address or domain is on Settings > Do not contact (`"blocked"`), the lead is marked Do not contact (`"do_not_contact"`), or the company is already a client (`"existing_client"`).
 - New leads start in the status chosen under Settings > Lead statuses > Automatically, else the first Open status. Unknown labels and sources are created.
 - `draft` (optional, `{subject, body}`, plain text, no signature) becomes the lead's first email, as a draft that the team reviews on the lead page and then queues. It is never sent by the import. It is kept only when the lead has an email and nothing was written to it before (no draft, queued, sent or skipped email); otherwise `draft_id` is null. MCP: `create_lead` takes `draft_subject` and `draft_body`, and `save_lead_draft` writes or replaces the draft later.
+- `template` (0.52.0, optional) is the key of an email template from Settings > Email templates, with `variables` (an object of texts) for the template's own variables, like `{"finding": "...", "review_ps": "..."}`. `company` (the lead's name without Ltd/Limited), `first_name`, `contact_name` and `website` come from the lead. The CRM writes the draft from the template; the variables stay on the draft, so switching template later keeps them. When a variable used outside a `{{#name}}…{{/name}}` block has no value, no draft is made: the answer has `missing_variables` and the lead gets a note. Send either `template` or `draft`, not both. An unknown or inactive key is refused (400) with the list of active keys. MCP: `create_lead` takes `template` and `variables`, `save_lead_draft` takes them too, and `list_email_templates` lists the active templates with the variables each uses.
 - Errors: 400 `{"error": "..."}` for bad data, 401 without a valid token, 403 without the Leads scope or the Leads module, 429 over 120 requests a minute (wait for `Retry-After`).
