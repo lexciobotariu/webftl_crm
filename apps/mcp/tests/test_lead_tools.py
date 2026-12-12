@@ -1,0 +1,113 @@
+"""Lead tools on /mcp and the POST /api/leads/import endpoint."""
+import pytest
+
+from apps.accounts.factories import AdminUserFactory
+from apps.leads.factories import LeadFactory, status
+from apps.leads.models import BlockedContact, Lead, LeadLabel
+
+from .conftest import McpClient, make_application, make_token
+
+pytestmark = pytest.mark.django_db
+
+LEADS = 'leads:read leads:write'
+
+
+@pytest.fixture
+def admin():
+    status()
+    return AdminUserFactory()
+
+
+@pytest.fixture
+def leads_mcp(client, admin):
+    return McpClient(client, make_token(admin, scope=LEADS))
+
+
+def ok(result):
+    assert result['isError'] is False, result['content'][0]['text']
+    return result['structuredContent']
+
+
+def refused(result):
+    assert result['isError'] is True
+    return result['content'][0]['text']
+
+
+class TestLeadTools:
+    def test_create_get_update_move_note(self, leads_mcp):
+        created = ok(leads_mcp.call(
+            'create_lead', name='Roof Ltd', website='roof.co.uk', labels=['Tier 3'], about='Low on Facebook.',
+        ))
+        assert created['created'] is True and created['url'].endswith(f'/leads/{created["lead_id"]}/')
+        lead_id = created['lead_id']
+
+        data = ok(leads_mcp.call('get_lead', lead=lead_id))
+        assert data['about'] == 'Low on Facebook.' and data['labels'] == ['Tier 3']
+
+        data = ok(leads_mcp.call('update_lead', lead=lead_id, phone='0148', labels=['Hot'], next_follow_up='2027-01-05'))
+        assert data['phone'] == '0148' and data['labels'] == ['Hot'] and data['next_follow_up'] == '2027-01-05'
+        assert 'about' in refused(leads_mcp.call('update_lead', lead=lead_id, about='x')).lower()
+
+        assert ok(leads_mcp.call('move_lead', lead=lead_id, status='contacted'))['status'] == 'Contacted'
+        assert 'Convert to client' in refused(leads_mcp.call('move_lead', lead=lead_id, status='Won'))
+
+        ok(leads_mcp.call('add_lead_note', lead=lead_id, text='Called, call back Monday.'))
+        assert ok(leads_mcp.call('get_lead', lead=lead_id))['notes'][0]['text'] == 'Called, call back Monday.'
+
+    def test_list_leads(self, leads_mcp):
+        hot = LeadLabel.objects.create(name='Hot')
+        tagged = LeadFactory(name='Alpha')
+        tagged.labels.add(hot)
+        LeadFactory(name='Beta')
+        LeadFactory(name='Gamma', status=status('Lost'))
+        names = {row['name'] for row in ok(leads_mcp.call('list_leads'))['leads']}
+        assert names == {'Alpha', 'Beta'}
+        assert [row['name'] for row in ok(leads_mcp.call('list_leads', label='hot'))['leads']] == ['Alpha']
+        assert len(ok(leads_mcp.call('list_leads', include_closed=True))['leads']) == 3
+
+    def test_mark_do_not_contact(self, leads_mcp):
+        lead = LeadFactory(email='a@roof.co.uk')
+        assert ok(leads_mcp.call('mark_do_not_contact', lead=lead.pk, reason='Asked'))['do_not_contact'] is True
+        assert BlockedContact.objects.filter(value='a@roof.co.uk').exists()
+
+    def test_without_the_leads_module(self, client, member):
+        status()
+        mcp = McpClient(client, make_token(member, scope=LEADS))
+        assert 'no access to Leads' in refused(mcp.call('list_leads'))
+
+    def test_task_only_token_has_no_lead_tools(self, mcp):
+        names = {tool['name'] for tool in mcp.rpc('tools/list')['result']['tools']}
+        assert 'list_leads' not in names and 'search_tasks' in names
+
+
+class TestImportEndpoint:
+    def post(self, client, token, data):
+        return client.post(
+            '/api/leads/import', data=data, content_type='application/json', HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+
+    def test_creates_then_updates(self, client, admin):
+        token = make_token(admin, scope=LEADS, application=make_application(name='Social audit'))
+        data = {'name': 'Roof Ltd', 'website': 'https://roof.co.uk/', 'email': 'info@roof.co.uk', 'labels': ['Tier 3']}
+        first = self.post(client, token, data)
+        assert first.status_code == 201, first.content
+        body = first.json()
+        assert body['created'] is True and body['status'] == 'New' and body['skipped'] is None
+        second = self.post(client, token, data)
+        assert second.status_code == 200 and second.json()['lead_id'] == body['lead_id']
+        assert Lead.objects.count() == 1
+
+    def test_needs_a_token_with_leads(self, client, admin):
+        assert client.post('/api/leads/import', data={}, content_type='application/json').status_code == 401
+        tasks_only = make_token(admin, scope='tasks:read')
+        assert self.post(client, tasks_only, {'name': 'X'}).status_code == 403
+
+    def test_bad_input(self, client, admin):
+        token = make_token(admin, scope=LEADS)
+        assert self.post(client, token, {'name': ''}).status_code == 400
+        response = self.post(client, token, {'name': 'X', 'tier': 3})
+        assert response.status_code == 400 and 'tier' in response.json()['error']
+        assert self.post(client, token, ['x']).status_code == 400
+
+    def test_get_is_not_allowed(self, client):
+        assert client.get('/api/leads/import').status_code == 405

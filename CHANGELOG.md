@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.50.0] - 2026-12-12
+
+Leads from other apps: an import API, labels, do-not-contact, and Leads permissions for connected agents. Two migrations in `leads`: new tables for lead labels and the do-not-contact list, new fields on leads (labels, Do not contact) and lead statuses (Automatically); the second adds the Leads scopes to apps already connected, so they keep access to everything. Nothing to set in Dokploy, no new dependencies.
+
+### Added
+- **Import leads from apps.** `POST /api/leads/import` (JSON, one lead) and the MCP tool `create_lead` share one rule: a company we already have (same website domain, or same email; free mail like gmail.com never matches) is updated, never duplicated. Empty fields are filled in and labels added; About is written only when the lead is created, and a different About sent later arrives as a note on the lead. Nothing changes when the address or domain is on the do-not-contact list (`skipped: "blocked"`), the lead is marked Do not contact (`"do_not_contact"`) or the company is a client already (`"existing_client"`). Unknown labels and sources are created by name. Answers `{lead_id, created, status, skipped, url}` (201 when created)
+- The API uses the same sign-in as any MCP agent: connect the app once (Security shows it), and its bearer token works on `/mcp` and on the import endpoint
+- **Choose what each agent may do.** The Allow page now lists Leads next to Tasks and Time, all ticked; untick what the app does not need (an audit script needs only Leads). Reading tasks is no longer forced. Apps connected before keep access to everything
+- **Lead tools on MCP:** `list_leads`, `get_lead`, `create_lead`, `update_lead`, `move_lead`, `add_lead_note`, `mark_do_not_contact`. No deletes, no money (estimated value and estimates stay out), nothing is sent to a lead. Agents do not rewrite About; they add notes
+- **Lead labels** (Settings > Lead labels): name and colour, picked in the lead drawer, shown on board cards and in the list (three, then "+N"), and a Label filter on the leads page
+- **Do not contact**: a tick (and why) in the lead drawer, shown on the lead, its card and in the list. Ticking it also puts the email on the new **Settings > Do not contact** list of addresses and whole domains, which stays after the lead is deleted
+- **Lead statuses > Automatically**: pick the status where leads from apps start (one at most, Open only). Without one they start in the first Open status. Apps never move an existing lead
+
 ## [0.49.1] - 2026-12-10
 
 Repeat fills the dates (CRM-8). No migrations, nothing to set in Dokploy, no new dependencies.

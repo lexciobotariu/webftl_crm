@@ -23,5 +23,12 @@ urlpatterns = [
     path('lead-sources/add/', lead_settings.lead_source_add, name='lead_source_add'),
     path('lead-sources/<int:pk>/', lead_settings.lead_source_edit, name='lead_source_edit'),
     path('lead-sources/<int:pk>/delete/', lead_settings.lead_source_delete, name='lead_source_delete'),
+    path('lead-labels/', lead_settings.settings_lead_labels, name='settings_lead_labels'),
+    path('lead-labels/add/', lead_settings.lead_label_add, name='lead_label_add'),
+    path('lead-labels/<int:pk>/', lead_settings.lead_label_edit, name='lead_label_edit'),
+    path('lead-labels/<int:pk>/delete/', lead_settings.lead_label_delete, name='lead_label_delete'),
+    path('do-not-contact/', lead_settings.settings_lead_blocked, name='settings_lead_blocked'),
+    path('do-not-contact/add/', lead_settings.blocked_contact_add, name='blocked_contact_add'),
+    path('do-not-contact/<int:pk>/delete/', lead_settings.blocked_contact_delete, name='blocked_contact_delete'),
     path('storage/', views.settings_storage, name='settings_storage'),
 ]

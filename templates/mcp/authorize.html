@@ -16,6 +16,7 @@
             <div class="p-5 space-y-4">
                 <p class="text-sm text-zinc-300">
                     It will act as <span class="text-zinc-100">{{ user.name }}</span>, with your permissions: it sees and changes only what you can.
+                    Untick what it does not need: an app that only brings in leads needs only Leads.
                     Everything it does shows in task activity as <span class="text-zinc-100">via {{ application.name|default:"this app" }}</span>.
                 </p>
                 <fieldset class="space-y-2">
@@ -23,14 +24,13 @@
                     {% for scope in scope_choices %}
                     <label class="flex items-start gap-2">
                         <input type="checkbox" name="scope_choice" value="{{ scope.name }}" checked
-                               {% if scope.required %}disabled{% endif %}
                                class="mt-0.5 w-4 h-4 shrink-0 bg-elevated border-border-subtle rounded text-zinc-200 focus:ring-border-strong">
-                        <span class="text-sm text-zinc-300">{{ scope.description }}{% if scope.required %} <span class="text-zinc-500">(always)</span>{% endif %}</span>
+                        <span class="text-sm text-zinc-300">{{ scope.description }}</span>
                     </label>
                     {% endfor %}
                 </fieldset>
                 <p class="text-xs text-zinc-500">It cannot delete anything or see invoices and salaries. You can disconnect it any time under Security.</p>
-                {% if form.errors %}<p class="text-sm text-error">{{ form.errors }}</p>{% endif %}
+                {% if form.non_field_errors %}<p class="text-sm text-error">{{ form.non_field_errors.0 }}</p>{% elif form.errors %}<p class="text-sm text-error">{{ form.errors }}</p>{% endif %}
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="submit" class="bg-elevated border border-border-subtle px-4 py-2 rounded-control text-sm text-zinc-200 hover:bg-hover">Cancel</button>
                     <button type="submit" name="allow" value="Authorize" class="bg-accent text-on-accent px-4 py-2 rounded-control text-sm font-medium hover:bg-accent-hover transition-colors">Allow</button>

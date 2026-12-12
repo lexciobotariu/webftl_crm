@@ -47,7 +47,6 @@ PENDING_CLIENT_LIFETIME = timedelta(hours=24)
 FORBIDDEN_SCHEMES = ('javascript', 'data', 'file', 'vbscript', 'about', 'blob')
 
 MCP_PERMISSION = 'tasks_mcp'
-REQUIRED_SCOPE = 'tasks:read'
 
 
 def can_use_mcp(user):
@@ -235,19 +234,28 @@ class ConsentView(AuthorizationView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        requested = kwargs.get('scopes') or self.oauth2_data.get('scopes', [])
+        requested = kwargs.get('scopes') or getattr(self, 'oauth2_data', {}).get('scopes', [])
+        form = kwargs.get('form')
+        if not requested and form is not None and form.is_bound:
+            # Shown again after a refused POST: the scopes travel in the form.
+            requested = (form.data.get('scope') or '').split()
         context['scope_choices'] = [
-            {'name': name, 'description': description, 'required': name == REQUIRED_SCOPE}
+            {'name': name, 'description': description}
             for name, description in settings.OAUTH2_PROVIDER['SCOPES'].items()
             if name in requested
         ]
         return context
 
     def form_valid(self, form):
-        # The person may untick what the client asked for; reading tasks always stays.
+        # The person may untick what the client asked for (an app that only imports
+        # leads needs only Leads), but must leave something to allow.
         requested = form.cleaned_data.get('scope', '').split()
-        ticked = set(self.request.POST.getlist('scope_choice')) | {REQUIRED_SCOPE}
-        form.cleaned_data['scope'] = ' '.join(scope for scope in requested if scope in ticked)
+        ticked = set(self.request.POST.getlist('scope_choice'))
+        granted = [scope for scope in requested if scope in ticked]
+        if form.cleaned_data.get('allow') and not granted:
+            form.add_error(None, 'Tick at least one thing it may do, or press Cancel.')
+            return self.form_invalid(form)
+        form.cleaned_data['scope'] = ' '.join(granted)
         return super().form_valid(form)
 
 

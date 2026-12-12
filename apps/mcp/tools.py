@@ -4,12 +4,13 @@ Each tool is a thin layer over ``apps.tasks.services``: it turns names Claude
 knows (``CUST-12``, a project key, a status or label name, an email) into
 rows, calls the service as the signed-in person, and answers with plain JSON.
 Permissions are the services' own, so a tool can never do more than the same
-person could do on screen. There are no delete tools and nothing about money.
+person could do on screen. There are no delete tools and nothing about money. Lead tools are in
+``lead_tools``.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
@@ -652,6 +653,9 @@ TOOLS = [
     ),
 ]
 
+from .lead_tools import LEAD_TOOLS  # noqa: E402 (lead tools build on the classes above)
+
+TOOLS += LEAD_TOOLS
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
@@ -669,3 +673,5 @@ def call(tool, request, user, arguments):
         raise ToolError(str(error) or 'You are not allowed to do that.') from None
     except (services.TaskValidationError, services.TimeEntryValidationError) as error:
         raise ToolError(str(error)) from None
+    except ValidationError as error:
+        raise ToolError(error.messages[0]) from None

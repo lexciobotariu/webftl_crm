@@ -25,6 +25,8 @@ SECTIONS = (
     ('Leads', (
         ('settings_lead_statuses', 'Lead statuses', 'columns-3'),
         ('settings_lead_sources', 'Lead sources', 'signpost'),
+        ('settings_lead_labels', 'Lead labels', 'tag'),
+        ('settings_lead_blocked', 'Do not contact', 'ban'),
     )),
     ('Integrations', (
         ('settings_storage', 'File storage', 'hard-drive'),

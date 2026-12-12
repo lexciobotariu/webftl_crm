@@ -5,7 +5,7 @@
 {% block settings_content %}
 {% with field="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-sm text-zinc-100 focus:border-border-strong focus:outline-none" %}
 <section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
-    {% include "crm/settings/_card_header.html" with icon="columns-3" title="Lead statuses" description="The columns of the leads board, left to right by position. Open statuses are the pipeline. A lead reaches Won when it becomes a client; Lost asks why. Keep at least one of each." %}
+    {% include "crm/settings/_card_header.html" with icon="columns-3" title="Lead statuses" description="The columns of the leads board, left to right by position. Open statuses are the pipeline. A lead reaches Won when it becomes a client; Lost asks why. Keep at least one of each. Automatically: where leads that apps send (the API, MCP agents) start; without one they start in the first Open status." %}
     {% if status_error %}<p class="px-5 pt-4 text-sm text-error">{{ status_error }}</p>{% endif %}
     {% if edit_form and edit_form.errors %}<p class="px-5 pt-4 text-sm text-error">{% for errors in edit_form.errors.values %}{{ errors.0 }} {% endfor %}</p>{% endif %}
     <div class="overflow-x-auto">
@@ -15,6 +15,7 @@
                 <th class="px-5 py-2 font-medium">Name</th>
                 <th class="px-3 py-2 font-medium">Kind</th>
                 <th class="px-3 py-2 font-medium">Colour</th>
+                <th class="px-3 py-2 font-medium">Automatically</th>
                 <th class="px-3 py-2 font-medium w-20">Position</th>
                 <th class="px-3 py-2 font-medium text-right">Leads</th>
                 <th class="px-5 py-2 font-medium w-32"></th>
@@ -38,6 +39,11 @@
                 <td class="px-3 py-2">
                     <select form="status-{{ status.pk }}" name="s{{ status.pk }}-color" aria-label="Colour" class="{{ field }}">
                         {% for value, label in status.COLOR_CHOICES %}<option value="{{ value }}" {% if value == status.color %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </td>
+                <td class="px-3 py-2">
+                    <select form="status-{{ status.pk }}" name="s{{ status.pk }}-trigger" aria-label="Automatically" class="{{ field }}">
+                        {% for value, label in status.TRIGGER_CHOICES %}<option value="{{ value }}" {% if value == status.trigger %}selected{% endif %}>{{ label }}</option>{% endfor %}
                     </select>
                 </td>
                 <td class="px-3 py-2"><input form="status-{{ status.pk }}" type="number" min="0" name="s{{ status.pk }}-position" value="{{ status.position }}" aria-label="Position" class="w-16 {{ field }}"></td>

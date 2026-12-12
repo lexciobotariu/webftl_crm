@@ -25,14 +25,24 @@ class LeadStatus(models.Model):
         ('green', 'Green'), ('red', 'Red'),
     ]
 
+    # Something that moves a lead here by itself. Each happens in one status at most.
+    IMPORTED = 'imported'
+    TRIGGER_CHOICES = [('', 'Nothing'), (IMPORTED, 'New leads from apps start here')]
+
     name = models.CharField(max_length=50)
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=OPEN)
     color = models.CharField(max_length=10, choices=COLOR_CHOICES, default='zinc')
     position = models.PositiveIntegerField(default=0)
+    trigger = models.CharField(max_length=20, choices=TRIGGER_CHOICES, blank=True, default='', db_default='')
 
     class Meta:
         ordering = ['position', 'pk']
         verbose_name_plural = 'lead statuses'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['trigger'], condition=~models.Q(trigger=''), name='lead_status_unique_trigger',
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -44,6 +54,11 @@ class LeadStatus(models.Model):
     @classmethod
     def first_of(cls, kind):
         return cls.objects.filter(kind=kind).first()
+
+    @classmethod
+    def for_imports(cls):
+        """Where a lead created by an app (API or MCP) starts: the chosen status, else the first open one."""
+        return cls.objects.filter(trigger=cls.IMPORTED, kind=cls.OPEN).first() or cls.first_of(cls.OPEN)
 
 
 class LeadSource(models.Model):
@@ -57,6 +72,48 @@ class LeadSource(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class LeadLabel(models.Model):
+    """A tag on leads (Hot, Tier 1, ...). Edited in Settings > Leads; apps may add new ones when importing."""
+
+    name = models.CharField(max_length=50, unique=True)
+    color = models.CharField(max_length=10, choices=LeadStatus.COLOR_CHOICES, default='zinc')
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['position', 'name']
+
+    def __str__(self):
+        return self.name
+
+
+class BlockedContact(models.Model):
+    """An email address or a whole domain nobody may contact. Checked when leads are imported.
+
+    Kept apart from the lead, so it still holds after the lead is deleted.
+    """
+
+    value = models.CharField(max_length=255, unique=True, help_text='An email address, or a domain like example.com.')
+    reason = models.CharField(max_length=255, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['value']
+
+    def __str__(self):
+        return self.value
+
+    def save(self, *args, **kwargs):
+        self.value = self.value.strip().lower()
+        super().save(*args, **kwargs)
+
+    @property
+    def is_domain(self):
+        return '@' not in self.value
 
 
 class Lead(models.Model):
@@ -80,6 +137,10 @@ class Lead(models.Model):
     next_follow_up = models.DateField(null=True, blank=True)
     description = models.TextField(blank=True)
     lost_reason = models.TextField(blank=True)
+    labels = models.ManyToManyField(LeadLabel, blank=True, related_name='leads')
+    do_not_contact = models.BooleanField(default=False, db_default=False)
+    do_not_contact_reason = models.CharField(max_length=255, blank=True)
+    do_not_contact_at = models.DateTimeField(null=True, blank=True)
     # Set by "Convert to client". The lead stays, so the history of the sale does too.
     client = models.ForeignKey(
         'clients.Client', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads',
