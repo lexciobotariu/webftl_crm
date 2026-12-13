@@ -13,6 +13,7 @@ import random
 import re
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid, parseaddr
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError
@@ -454,8 +455,59 @@ def _record(mailbox, gmail, data, known):
             for _name, address in getaddresses([anchor_sent.recipients]):
                 block(address, reason='Bounced')
     elif message.state == ClientMessage.RECEIVED and not message.is_auto_reply and lead is not None:
-        lead.move_on(LeadStatus.REPLIED)
+        if _is_unsubscribe(subject):
+            _unsubscribe(lead)
+        else:
+            lead.move_on(LeadStatus.REPLIED)
     return message
+
+
+def _is_unsubscribe(subject):
+    """The mail Gmail's "Unsubscribe" link sends (our List-Unsubscribe header): subject "unsubscribe"."""
+    return subject.strip().lower().startswith('unsubscribe')
+
+
+def _unsubscribe(lead):
+    from apps.leads.imports import mark_do_not_contact
+
+    if not lead.do_not_contact:
+        mark_do_not_contact(lead, reason='Unsubscribed')
+
+
+def sync_unsubscribes(mailbox, gmail):
+    """Unsubscribe requests come as new mail, outside the CRM's threads: find them by subject.
+
+    Only the sender of a lead is acted on: the lead is marked Do not contact and the
+    request is kept on it. Returns how many were stored.
+    """
+    from apps.leads.models import Lead
+
+    stored = 0
+    found = gmail.search('subject:unsubscribe newer_than:3d -in:sent')
+    seen = set(ClientMessage.objects.filter(gmail_id__in=[item['id'] for item in found]).values_list('gmail_id', flat=True))
+    for item in found:
+        if item['id'] in seen:
+            continue
+        try:
+            data = gmail.message(item['id'])
+        except GmailError as error:
+            if error.status == 404:
+                continue
+            raise
+        payload = data.get('payload', {})
+        subject = _header(payload, 'Subject')
+        address = parseaddr(_header(payload, 'From'))[1].lower()
+        if not address or not _is_unsubscribe(subject):
+            continue
+        leads = list(Lead.objects.filter(email__iexact=address).order_by('pk'))
+        if not leads:
+            continue
+        known = {data['threadId']: SimpleNamespace(lead=leads[0], client=leads[0].client)}
+        _record(mailbox, gmail, data, known)
+        for lead in leads[1:]:
+            _unsubscribe(lead)
+        stored += 1
+    return stored
 
 
 def sync_mailbox(mailbox, gmail=None):
@@ -495,6 +547,7 @@ def sync_mailbox(mailbox, gmail=None):
             raise
         if _record(mailbox, gmail, data, known):
             stored += 1
+    stored += sync_unsubscribes(mailbox, gmail)
     mailbox.history_id = str(latest)
     mailbox.last_synced_at = timezone.now()
     mailbox.last_error = ''

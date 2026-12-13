@@ -260,7 +260,8 @@ class TestBoardAndPages:
         assert board.status_code == 200 and b'Nova Studio' in board.content and b'2500.00' in board.content
         assert b'Nova Studio' in client.get(reverse('lead_list') + '?view=list&follow_up=due').content
         detail = client.get(reverse('lead_detail', args=[lead.pk]))
-        assert b'EST-0001' in detail.content and b'Convert to client' in detail.content
+        assert b'Convert to client' in detail.content and b'2500.00' in detail.content
+        assert b'EST-0001' in client.get(reverse('lead_estimates', args=[lead.pk])).content
         client.force_login(_member(access_invoices=True))
         assert client.get(reverse('lead_list')).status_code == 403
 

@@ -1,0 +1,24 @@
+<section class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Estimates">
+    <div class="px-4 py-2 border-b border-border-subtle bg-panel/80 flex items-center justify-between">
+        <h2 class="text-sm font-medium text-zinc-100">Estimates</h2>
+        {% if can_estimate %}
+        <button hx-get="{% url 'estimate_create' %}?lead={{ lead.pk }}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="text-xs text-zinc-300 hover:text-zinc-50 inline-flex items-center gap-1"><i data-lucide="plus" class="w-3.5 h-3.5"></i>New estimate</button>
+        {% endif %}
+    </div>
+    {% if estimates %}
+    <ul class="divide-y divide-border-subtle">
+        {% for estimate in estimates %}
+        <li>
+            <a href="{% url 'estimate_detail' estimate.pk %}" class="px-4 py-2.5 flex items-center gap-3 hover:bg-elevated/50">
+                <span class="text-sm text-zinc-100 w-20 shrink-0">{{ estimate.number_label }}</span>
+                {% include "invoices/partials/estimate_status_badge.html" %}
+                <span class="text-xs text-zinc-500 flex-1 truncate">Issued {{ estimate.issue_date|date:"j M Y" }} · valid until {{ estimate.valid_until|date:"j M Y" }}</span>
+                <span class="text-sm text-zinc-200 tabular-nums">{% include "invoices/partials/money.html" with invoice=estimate amount=estimate.total %}</span>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="px-4 py-5 text-sm text-zinc-500">{% if lead.currency %}No estimates yet.{% else %}No estimates yet. Set the lead's currency first: estimates are in it.{% endif %}</p>
+    {% endif %}
+</section>

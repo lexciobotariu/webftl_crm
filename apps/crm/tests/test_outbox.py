@@ -31,6 +31,7 @@ class FakeGmail:
         self.labelled = []
         self.history_items = []
         self.messages = {}
+        self.search_items = []
         self.fail = None
 
     def send(self, raw, thread_id=''):
@@ -47,6 +48,9 @@ class FakeGmail:
 
     def history(self, start):
         return self.history_items, '200'
+
+    def search(self, query):
+        return self.search_items
 
     def message(self, message_id):
         return self.messages[message_id]
@@ -355,3 +359,33 @@ class TestEmailFooter:
         })
         assert response.status_code == 302
         assert Company.load().email_footer == 'WebFTL'
+
+
+class TestUnsubscribe:
+    def _mail(self, message_id, thread_id, sender, subject, body=''):
+        return {
+            'id': message_id, 'threadId': thread_id, 'internalDate': '1765800000000', 'labelIds': ['INBOX'],
+            'payload': {
+                'headers': [{'name': 'From', 'value': sender}, {'name': 'Subject', 'value': subject}],
+                'mimeType': 'text/plain', 'body': {'data': base64.urlsafe_b64encode(body.encode()).decode()},
+            },
+        }
+
+    def test_gmail_unsubscribe_mail_marks_the_lead(self, gmail, mailbox, lead):
+        gmail.search_items = [{'id': 'u1', 'threadId': 'new-thread'}]
+        gmail.messages['u1'] = self._mail('u1', 'new-thread', 'Bob <INFO@roof.co.uk>', 'unsubscribe')
+        outbox.sync_mailbox(mailbox, gmail)
+        lead.refresh_from_db()
+        assert lead.do_not_contact and lead.do_not_contact_reason == 'Unsubscribed'
+        assert BlockedContact.objects.filter(value='info@roof.co.uk').exists()
+        assert ClientMessage.objects.filter(lead=lead, gmail_id='u1', state=ClientMessage.RECEIVED).exists()
+        outbox.sync_mailbox(mailbox, gmail)  # seen once
+        assert ClientMessage.objects.filter(gmail_id='u1').count() == 1
+
+    def test_unknown_sender_or_other_subject_is_ignored(self, gmail, mailbox, lead):
+        gmail.search_items = [{'id': 'u2', 'threadId': 'x'}, {'id': 'u3', 'threadId': 'y'}]
+        gmail.messages['u2'] = self._mail('u2', 'x', 'someone@else.com', 'unsubscribe')
+        gmail.messages['u3'] = self._mail('u3', 'y', 'info@roof.co.uk', 'Re: unsubscribe from what?')
+        outbox.sync_mailbox(mailbox, gmail)
+        lead.refresh_from_db()
+        assert not lead.do_not_contact and not ClientMessage.objects.filter(gmail_id__in=['u2', 'u3']).exists()

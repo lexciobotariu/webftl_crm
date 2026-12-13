@@ -14,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import HttpResponse, HttpResponseForbidden
+from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
@@ -188,10 +188,17 @@ def lead_edit(request, pk):
 
 @login_required
 @require_permission('access_leads')
-def lead_detail(request, pk):
+def lead_detail(request, pk, tab='', message_pk=None):
+    """The lead's page: the details column on the left, and the Emails or Estimates tab.
+
+    ``/leads/<pk>/`` opens the draft to review when there is one, else the list of
+    emails; ``emails/`` is always the list, ``emails/<id>/`` one email, ``estimates/``.
+    """
     lead = _lead_or_404(request.user, pk)
     user = request.user
     can_see_estimates = user.has_app_permission('access_invoices')
+    if tab == 'estimates' and not can_see_estimates:
+        return HttpResponseForbidden('You cannot see estimates.')
     estimates = []
     if can_see_estimates:
         from apps.invoices.models import visible_estimates
@@ -200,21 +207,50 @@ def lead_detail(request, pk):
     from apps.crm import outbox
     from apps.crm.models import Company, EmailTemplate, Mailbox
 
-    ClientMessage.objects.filter(lead=lead, state=ClientMessage.RECEIVED, read_at__isnull=True).update(
-        read_at=timezone.now(),
-    )
-    messages = (
+    emails = list(
         ClientMessage.objects.filter(lead=lead).exclude(state=ClientMessage.DRAFT)
         .select_related('author', 'estimate', 'mailbox').order_by('-created_at', '-pk')
     )
     if not can_see_estimates:
-        messages = messages.filter(estimate__isnull=True)
+        emails = [message for message in emails if message.estimate_id is None]
     draft = lead.open_draft
+    if draft is not None:
+        emails.insert(0, draft)
+    opened = None
+    if message_pk is not None:
+        opened = next((message for message in emails if message.pk == message_pk), None)
+        if opened is None:
+            raise Http404('No such email.')
+        if opened.is_received and opened.read_at is None:
+            opened.read_at = timezone.now()
+            ClientMessage.objects.filter(pk=opened.pk).update(read_at=opened.read_at)
+    elif not tab and draft is not None:
+        opened = draft
+    tab = tab or 'emails'
+    thread = []
+    if opened is not None and opened.gmail_thread_id:
+        thread = [
+            message for message in emails
+            if message.gmail_thread_id == opened.gmail_thread_id and message.pk != opened.pk
+        ]
+    index = emails.index(opened) if opened is not None else None
     queue_ids = review_queue()
     position = queue_ids.index(lead.pk) if lead.pk in queue_ids else None
     company = Company.load()
     mailbox = (draft.mailbox if draft and draft.mailbox else None) or outbox.lead_mailbox(lead)
     return render(request, 'leads/lead_detail.html', {
+        'tab': tab,
+        'emails': emails,
+        'opened': opened,
+        'thread': thread,
+        'opened_index': index + 1 if index is not None else None,
+        'opened_prev': emails[index - 1] if index else None,
+        'opened_next': emails[index + 1] if index is not None and index + 1 < len(emails) else None,
+        'unread_count': sum(1 for message in emails if message.is_received and message.read_at is None),
+        'email_counts': {
+            'sent': sum(1 for message in emails if message.state in (ClientMessage.SENT, ClientMessage.QUEUED)),
+            'replies': sum(1 for message in emails if message.is_received),
+        },
         'draft': draft,
         'mailboxes': Mailbox.objects.all(),
         'email_templates': EmailTemplate.objects.filter(is_active=True),
@@ -229,9 +265,10 @@ def lead_detail(request, pk):
         'review_next': queue_ids[position + 1] if position is not None and position + 1 < len(queue_ids) else (
             queue_ids[0] if position is None and queue_ids else None
         ),
-        'can_reply': bool(lead.email) and not lead.do_not_contact and Mailbox.objects.exists() and messages.filter(
-            state__in=(ClientMessage.SENT, ClientMessage.RECEIVED),
-        ).exclude(gmail_thread_id='').exists(),
+        'can_reply': bool(lead.email) and not lead.do_not_contact and Mailbox.objects.exists() and any(
+            message.state in (ClientMessage.SENT, ClientMessage.RECEIVED) and message.gmail_thread_id
+            for message in emails
+        ),
         'lead': lead,
         'statuses': LeadStatus.objects.all(),
         'estimates': estimates,
@@ -240,7 +277,6 @@ def lead_detail(request, pk):
         'can_convert': user.has_app_permission('clients_create') and not lead.is_converted,
         'notes': lead.lead_notes.select_related('author'),
         'note_form': LeadNoteForm(),
-        'sent_messages': messages,
     })
 
 
