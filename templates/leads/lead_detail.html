@@ -5,8 +5,8 @@
 {% block title %}{{ lead.name }} - Leads - WebFTL CRM{% endblock %}
 
 {% block full_content %}
-{% with btn="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-3 py-1.5 rounded-control text-xs text-zinc-300 hover:bg-hover transition-colors" primary="inline-flex items-center gap-1.5 bg-accent text-on-accent px-3 py-1.5 rounded-control text-xs font-medium hover:bg-accent-hover transition-colors" row="flex items-start justify-between gap-4 text-sm" key="text-zinc-500 shrink-0" %}
-<div class="flex flex-col h-full">
+{% with btn="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-3 py-1.5 rounded-control text-xs text-zinc-300 hover:bg-hover transition-colors" primary="inline-flex items-center gap-1.5 bg-accent text-on-accent px-3 py-1.5 rounded-control text-xs font-medium hover:bg-accent-hover transition-colors" key="text-zinc-500" val="text-zinc-200 min-w-0 truncate" kv="grid grid-cols-[84px_1fr] gap-x-3 gap-y-1.5 text-[13px] items-baseline" sec="px-4 py-3.5 border-b border-border-subtle" sec_title="text-[10px] font-semibold uppercase tracking-[0.07em] text-zinc-500 mb-2" tab_link="h-10 inline-flex items-center gap-1.5 px-2.5 text-[13px] font-medium border-b-2 -mb-px" tab_on="text-zinc-100 border-accent" tab_off="text-zinc-500 border-transparent hover:text-zinc-300" %}
+<div class="flex flex-col h-full min-h-0">
     <div class="flex-shrink-0 px-4 py-2 border-b border-border-subtle bg-panel/80">
         <div class="flex items-center justify-between gap-3 flex-wrap">
             <div class="flex items-center gap-3 min-w-0">
@@ -63,96 +63,101 @@
         </div>
     </div>
 
-    {% if review_count %}
-    <div {% if draft %}id="lead-review"{% endif %} class="flex-shrink-0 px-4 py-2 border-b border-border-subtle flex items-center gap-3 text-xs text-zinc-500"
-         data-review-prev="{% if review_prev %}{% url 'lead_detail' review_prev %}{% endif %}" data-review-next="{% if review_next %}{% url 'lead_detail' review_next %}{% endif %}">
-        {% if review_prev %}<a href="{% url 'lead_detail' review_prev %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Previous draft (K)">← K</a>{% endif %}
-        <span>{% if review_position %}Draft <span class="text-zinc-200">{{ review_position }} of {{ review_count }}</span> to review{% else %}<a href="{% url 'lead_list' %}?view=list&amp;email=draft" class="hover:text-zinc-200">{{ review_count }} draft{{ review_count|pluralize }} to review</a>{% endif %}</span>
-        {% if review_next %}<a href="{% url 'lead_detail' review_next %}" class="px-2 py-1 rounded-control border border-border-subtle hover:text-zinc-200" title="Next draft (J)">J →</a>{% endif %}
-        {% if sending_mailbox %}<span class="ml-auto">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next send window {{ next_window|timezone:company.send_timezone|date:"D H:i" }} ({{ company.send_timezone }}){% endif %}</span>{% endif %}
-    </div>
-    {% endif %}
-    <div class="flex-1 overflow-y-auto p-6">
-        {% if lead.is_converted %}
-        <p class="mb-4 text-sm text-zinc-400 flex items-center gap-1.5">
-            <i data-lucide="user-check" class="w-4 h-4 text-success"></i>
-            Became a client on {{ lead.converted_at|date:"j M Y" }}:
-            {% if perms_map.access_clients %}<a href="{% url 'client_detail' lead.client_id %}" class="text-zinc-100 hover:text-zinc-50">{{ lead.client.name }}</a>{% else %}{{ lead.client.name }}{% endif %}.
-        </p>
-        {% endif %}
-        {% if lead.do_not_contact %}
-        <p class="mb-4 text-sm text-error flex items-center gap-1.5">
-            <i data-lucide="ban" class="w-4 h-4"></i>
-            Do not contact{% if lead.do_not_contact_reason %}: {{ lead.do_not_contact_reason }}{% endif %}{% if lead.do_not_contact_at %} <span class="text-zinc-500">(since {{ lead.do_not_contact_at|date:"j M Y" }})</span>{% endif %}
-        </p>
-        {% endif %}
-        <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
-            <div class="space-y-6">
-                <section class="bg-panel/50 border border-border-subtle rounded-card p-4 space-y-2.5" aria-label="Details">
-                    {% if lead.contact_name %}<div class="{{ row }}"><span class="{{ key }}">Contact</span><span class="text-zinc-200 text-right">{{ lead.contact_name }}</span></div>{% endif %}
-                    {% if lead.email %}<div class="{{ row }}"><span class="{{ key }}">Email</span><a href="mailto:{{ lead.email }}" class="text-zinc-200 hover:text-zinc-50 text-right break-all">{{ lead.email }}</a></div>{% endif %}
-                    {% if lead.phone %}<div class="{{ row }}"><span class="{{ key }}">Phone</span><a href="tel:{{ lead.phone }}" class="text-zinc-200 hover:text-zinc-50 text-right">{{ lead.phone }}</a></div>{% endif %}
-                    {% if lead.website %}<div class="{{ row }}"><span class="{{ key }}">Website</span><span class="text-zinc-200 text-right break-all">{{ lead.website }}</span></div>{% endif %}
-                    {% if lead.address %}<div class="{{ row }}"><span class="{{ key }}">Address</span><span class="text-zinc-200 text-right whitespace-pre-line">{{ lead.address }}</span></div>{% endif %}
-                    {% if lead.tax_id %}<div class="{{ row }}"><span class="{{ key }}">Tax ID</span><span class="text-zinc-200 text-right">{{ lead.tax_id }}</span></div>{% endif %}
-                    <div class="{{ row }}"><span class="{{ key }}">Currency</span><span class="text-zinc-200">{% if lead.currency %}{{ lead.currency.code }}{% else %}<span class="text-zinc-500">Not set</span>{% endif %}</span></div>
-                    <div class="pt-2 mt-2 border-t border-border-subtle"></div>
-                    <div class="{{ row }}"><span class="{{ key }}">Value</span><span class="text-zinc-200 tabular-nums">{% if lead.value is not None %}{% client_money lead lead.value %}{% else %}<span class="text-zinc-500">Not set</span>{% endif %}</span></div>
-                    {% if lead.labels.all %}<div class="{{ row }}"><span class="{{ key }}">Labels</span><span class="flex items-center gap-1 flex-wrap justify-end">{% for label in lead.labels.all %}<span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded bg-elevated border border-border-subtle text-zinc-300">{% include "leads/partials/status_dot.html" with status=label %}{{ label.name }}</span>{% endfor %}</span></div>{% endif %}
-                    {% if mailboxes|length > 1 or lead.send_from %}<div class="{{ row }}"><span class="{{ key }}">Send from</span><span class="text-zinc-200 break-all text-right">{% firstof lead.send_from.email sending_mailbox.email %}</span></div>{% endif %}
-                    <div class="{{ row }}"><span class="{{ key }}">Source</span><span class="text-zinc-200">{{ lead.source.name|default:"Unknown" }}</span></div>
-                    <div class="{{ row }}"><span class="{{ key }}">Assignee</span><span class="text-zinc-200">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% else %}<span class="text-zinc-500">Nobody</span>{% endif %}</span></div>
-                    <div class="{{ row }}"><span class="{{ key }}">Next follow-up</span><span>{% if lead.next_follow_up %}{% include "leads/partials/follow_up.html" %}{% else %}<span class="text-zinc-500">None</span>{% endif %}</span></div>
-                    <div class="{{ row }}"><span class="{{ key }}">Added</span><span class="text-zinc-400">{{ lead.created_at|date:"j M Y" }}{% if lead.created_by %} by {% firstof lead.created_by.name lead.created_by.email %}{% endif %}</span></div>
+    <div class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+        {# Left: the lead, always in view (own scroll). #}
+        <aside class="w-full lg:w-[356px] flex-shrink-0 flex flex-col lg:min-h-0 border-b lg:border-b-0 lg:border-r border-border-subtle bg-panel/60" aria-label="Lead">
+            {% if review_count %}
+            <div {% if draft %}id="lead-review"{% endif %} class="flex-shrink-0 h-10 px-3 border-b border-border-subtle bg-panel flex items-center gap-2 text-xs text-zinc-500"
+                 data-review-prev="{% if review_prev %}{% url 'lead_detail' review_prev %}{% endif %}" data-review-next="{% if review_next %}{% url 'lead_detail' review_next %}{% endif %}">
+                {% if review_prev %}<a href="{% url 'lead_detail' review_prev %}" class="px-2 py-0.5 rounded-control border border-border-subtle hover:text-zinc-200" title="Previous draft (K)">← K</a>{% else %}<span class="w-10"></span>{% endif %}
+                <span class="flex-1 text-center truncate">{% if review_position %}Draft <span class="text-zinc-200">{{ review_position }} of {{ review_count }}</span> to review{% else %}<a href="{% url 'lead_list' %}?view=list&amp;email=draft" class="hover:text-zinc-200">{{ review_count }} draft{{ review_count|pluralize }} to review</a>{% endif %}</span>
+                {% if review_next %}<a href="{% url 'lead_detail' review_next %}" class="px-2 py-0.5 rounded-control border border-border-subtle hover:text-zinc-200" title="Next draft (J)">J →</a>{% else %}<span class="w-10"></span>{% endif %}
+            </div>
+            {% endif %}
+            <div class="lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+                {% if lead.do_not_contact %}
+                <p class="mx-3 mt-3 px-3 py-2 rounded-control border border-error/30 bg-error/10 text-xs text-error flex items-start gap-1.5">
+                    <i data-lucide="ban" class="w-3.5 h-3.5 mt-px flex-shrink-0"></i>
+                    <span>Do not contact{% if lead.do_not_contact_reason %}: {{ lead.do_not_contact_reason }}{% endif %}{% if lead.do_not_contact_at %} · since {{ lead.do_not_contact_at|date:"j M Y" }}{% endif %}</span>
+                </p>
+                {% endif %}
+                {% if lead.is_converted %}
+                <p class="mx-3 mt-3 px-3 py-2 rounded-control border border-success/30 bg-success/10 text-xs text-success flex items-start gap-1.5">
+                    <i data-lucide="user-check" class="w-3.5 h-3.5 mt-px flex-shrink-0"></i>
+                    <span>Became a client on {{ lead.converted_at|date:"j M Y" }}:
+                    {% if perms_map.access_clients %}<a href="{% url 'client_detail' lead.client_id %}" class="underline">{{ lead.client.name }}</a>{% else %}{{ lead.client.name }}{% endif %}</span>
+                </p>
+                {% endif %}
+                <section class="{{ sec }}" aria-label="Contact">
+                    <h2 class="{{ sec_title }}">Contact</h2>
+                    <dl class="{{ kv }}">
+                        {% if lead.contact_name %}<dt class="{{ key }}">Name</dt><dd class="{{ val }}">{{ lead.contact_name }}</dd>{% endif %}
+                        {% if lead.email %}<dt class="{{ key }}">Email</dt><dd class="{{ val }}"><a href="mailto:{{ lead.email }}" class="hover:text-zinc-50" title="{{ lead.email }}">{{ lead.email }}</a></dd>{% endif %}
+                        {% if lead.phone %}<dt class="{{ key }}">Phone</dt><dd class="{{ val }}"><a href="tel:{{ lead.phone }}" class="hover:text-zinc-50">{{ lead.phone }}</a></dd>{% endif %}
+                        {% if lead.website %}<dt class="{{ key }}">Website</dt><dd class="{{ val }}"><a href="{% if '://' not in lead.website %}https://{% endif %}{{ lead.website }}" target="_blank" rel="noopener" class="hover:text-zinc-50" title="{{ lead.website }}">{{ lead.website }} ↗</a></dd>{% endif %}
+                        {% if lead.address %}<dt class="{{ key }}">Address</dt><dd class="text-zinc-200 whitespace-pre-line">{{ lead.address }}</dd>{% endif %}
+                        {% if lead.tax_id %}<dt class="{{ key }}">Tax ID</dt><dd class="{{ val }}">{{ lead.tax_id }}</dd>{% endif %}
+                        {% if not lead.contact_name and not lead.email and not lead.phone and not lead.website and not lead.address %}<dt class="{{ key }} col-span-2">No contact details yet.</dt>{% endif %}
+                    </dl>
                 </section>
                 {% if lead.description %}
-                <section class="bg-panel/50 border border-border-subtle rounded-card p-4" aria-label="About">
-                    <div class="text-[10px] uppercase tracking-wider text-zinc-500 mb-2">About</div>
-                    <div class="text-sm text-zinc-300 whitespace-pre-line">{{ lead.description }}</div>
-                </section>
-                {% endif %}
-                {% if lead.status.kind == 'lost' or lead.lost_reason %}
-                <section class="bg-panel/50 border border-border-subtle rounded-card p-4" aria-label="Why it was lost">
-                    <div class="text-[10px] uppercase tracking-wider text-zinc-500 mb-2">Why it was lost</div>
-                    {% if lead.lost_reason %}<div class="text-sm text-zinc-300 whitespace-pre-line">{{ lead.lost_reason }}</div>{% else %}<button hx-get="{% url 'lead_edit' lead.pk %}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="text-sm text-zinc-400 hover:text-zinc-200">Add the reason</button>{% endif %}
-                </section>
-                {% endif %}
-            </div>
-
-            <div class="xl:col-span-2 space-y-6">
-                {% if draft %}{% include "leads/partials/draft.html" %}{% endif %}
-                {% if can_see_estimates %}
-                <section class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Estimates">
-                    <div class="px-4 py-2 border-b border-border-subtle bg-panel/80 flex items-center justify-between">
-                        <h2 class="text-sm font-medium text-zinc-100">Estimates</h2>
-                        {% if can_estimate %}
-                        <button hx-get="{% url 'estimate_create' %}?lead={{ lead.pk }}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="text-xs text-zinc-300 hover:text-zinc-50 inline-flex items-center gap-1"><i data-lucide="plus" class="w-3.5 h-3.5"></i>New estimate</button>
-                        {% endif %}
+                <section class="{{ sec }}" aria-label="About" x-data="{ all: false }">
+                    <div class="flex items-center justify-between mb-2">
+                        <h2 class="{{ sec_title }} mb-0">About</h2>
+                        <button type="button" class="text-[11px] text-zinc-500 hover:text-zinc-300" @click="all = !all" x-text="all ? 'Show less' : 'Show all'">Show all</button>
                     </div>
-                    {% if estimates %}
-                    <ul class="divide-y divide-border-subtle">
-                        {% for estimate in estimates %}
-                        <li>
-                            <a href="{% url 'estimate_detail' estimate.pk %}" class="px-4 py-2.5 flex items-center gap-3 hover:bg-elevated/50">
-                                <span class="text-sm text-zinc-100 w-20 shrink-0">{{ estimate.number_label }}</span>
-                                {% include "invoices/partials/estimate_status_badge.html" %}
-                                <span class="text-xs text-zinc-500 flex-1 truncate">Issued {{ estimate.issue_date|date:"j M Y" }} · valid until {{ estimate.valid_until|date:"j M Y" }}</span>
-                                <span class="text-sm text-zinc-200 tabular-nums">{% include "invoices/partials/money.html" with invoice=estimate amount=estimate.total %}</span>
-                            </a>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                    {% else %}
-                    <p class="px-4 py-5 text-sm text-zinc-500">{% if lead.currency %}No estimates yet.{% else %}No estimates yet. Set the lead's currency first: estimates are in it.{% endif %}</p>
-                    {% endif %}
+                    <div class="text-xs leading-relaxed text-zinc-400 whitespace-pre-line break-words line-clamp-[8]" :class="{ 'line-clamp-none': all }">{{ lead.description }}</div>
                 </section>
                 {% endif %}
-
+                <section class="{{ sec }}" aria-label="Lead details">
+                    <h2 class="{{ sec_title }}">Lead</h2>
+                    <dl class="{{ kv }}">
+                        <dt class="{{ key }}">Value</dt><dd class="{{ val }} tabular-nums">{% if lead.value is not None %}{% client_money lead lead.value %}{% else %}<span class="text-zinc-600">Not set</span>{% endif %}</dd>
+                        <dt class="{{ key }}">Currency</dt><dd class="{{ val }}">{% if lead.currency %}{{ lead.currency.code }}{% else %}<span class="text-zinc-600">Not set</span>{% endif %}</dd>
+                        <dt class="{{ key }}">Follow-up</dt><dd class="{{ val }}">{% if lead.next_follow_up %}{% include "leads/partials/follow_up.html" %}{% else %}<span class="text-zinc-600">None</span>{% endif %}</dd>
+                        {% if mailboxes|length > 1 or lead.send_from %}<dt class="{{ key }}">Send from</dt><dd class="{{ val }}">{% firstof lead.send_from.email sending_mailbox.email %}</dd>{% endif %}
+                        <dt class="{{ key }}">Source</dt><dd class="{{ val }}">{{ lead.source.name|default:"Unknown" }}</dd>
+                        <dt class="{{ key }}">Assignee</dt><dd class="{{ val }}">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% else %}<span class="text-zinc-600">Nobody</span>{% endif %}</dd>
+                        <dt class="{{ key }}">Added</dt><dd class="{{ val }} text-zinc-400" title="{% if lead.created_by %}by {% firstof lead.created_by.name lead.created_by.email %}{% endif %}">{{ lead.created_at|date:"j M Y" }}</dd>
+                        {% if lead.labels.all %}<dt class="{{ key }}">Labels</dt><dd class="flex flex-wrap gap-1">{% for label in lead.labels.all %}<span class="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] rounded bg-elevated border border-border-subtle text-zinc-300">{% include "leads/partials/status_dot.html" with status=label %}{{ label.name }}</span>{% endfor %}</dd>{% endif %}
+                    </dl>
+                </section>
+                {% if lead.status.kind == 'lost' or lead.lost_reason %}
+                <section class="{{ sec }}" aria-label="Why it was lost">
+                    <h2 class="{{ sec_title }}">Why it was lost</h2>
+                    {% if lead.lost_reason %}<div class="text-xs text-zinc-300 whitespace-pre-line">{{ lead.lost_reason }}</div>{% else %}<button hx-get="{% url 'lead_edit' lead.pk %}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="text-xs text-zinc-400 hover:text-zinc-200">Add the reason</button>{% endif %}
+                </section>
+                {% endif %}
                 {% include "leads/partials/notes.html" %}
-
-                {% include "leads/partials/emails.html" %}
             </div>
-        </div>
+        </aside>
+
+        {# Right: Emails / Estimates. #}
+        <main class="flex-1 min-w-0 flex flex-col lg:min-h-0">
+            <nav class="flex-shrink-0 h-10 px-4 border-b border-border-subtle bg-panel/80 flex items-center gap-1" aria-label="Lead sections">
+                <a href="{% url 'lead_emails' lead.pk %}" class="{{ tab_link }} {% if tab == 'emails' %}{{ tab_on }}{% else %}{{ tab_off }}{% endif %}" {% if tab == 'emails' %}aria-current="page"{% endif %}>
+                    <i data-lucide="mail" class="w-3.5 h-3.5"></i>Emails
+                    {% if unread_count %}<span class="px-1.5 rounded-full bg-sky-500/15 text-sky-300 text-[11px]">{{ unread_count }} new</span>{% elif draft %}<span class="px-1.5 rounded-full bg-amber-500/15 text-amber-300 text-[11px]">Draft</span>{% else %}<span class="px-1.5 rounded-full bg-elevated text-zinc-400 text-[11px]">{{ emails|length }}</span>{% endif %}
+                </a>
+                {% if can_see_estimates %}
+                <a href="{% url 'lead_estimates' lead.pk %}" class="{{ tab_link }} {% if tab == 'estimates' %}{{ tab_on }}{% else %}{{ tab_off }}{% endif %}" {% if tab == 'estimates' %}aria-current="page"{% endif %}>
+                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>Estimates <span class="px-1.5 rounded-full bg-elevated text-zinc-400 text-[11px]">{{ estimates|length }}</span>
+                </a>
+                {% endif %}
+                {% if sending_mailbox and review_count %}<span class="ml-auto hidden xl:inline text-xs text-zinc-500 truncate">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next window {{ next_window|timezone:company.send_timezone|date:"D H:i" }}{% endif %}</span>{% endif %}
+            </nav>
+            <div class="flex-1 lg:min-h-0 lg:overflow-y-auto p-5">
+                {% if tab == 'estimates' %}
+                {% include "leads/partials/estimates.html" %}
+                {% elif opened and opened.is_draft %}
+                {% include "leads/partials/draft.html" %}
+                {% elif opened %}
+                {% include "leads/partials/email_open.html" %}
+                {% else %}
+                {% include "leads/partials/emails.html" %}
+                {% endif %}
+            </div>
+        </main>
     </div>
 </div>
 {% endwith %}

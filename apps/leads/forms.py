@@ -50,7 +50,6 @@ class LeadForm(forms.ModelForm):
             'description': forms.Textarea(attrs={'rows': 4}),
             'lost_reason': forms.Textarea(attrs={'rows': 2}),
             'next_follow_up': DateInput(),
-            'labels': forms.CheckboxSelectMultiple(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -58,6 +57,10 @@ class LeadForm(forms.ModelForm):
         self.fields['currency'].queryset = Currency.objects.order_by('code')
         self.fields['currency'].empty_label = 'No currency yet'
         self.fields['currency'].help_text = 'Estimates for this lead are in this currency.'
+        if not self.instance.pk:
+            # A new lead: whether it was lost, or must not be contacted, comes later.
+            for name in ('lost_reason', 'do_not_contact', 'do_not_contact_reason'):
+                del self.fields[name]
         # Won is reached by converting the lead, and a converted lead stays won.
         if self.instance.is_converted:
             self.fields['status'].queryset = LeadStatus.objects.filter(kind=LeadStatus.WON)

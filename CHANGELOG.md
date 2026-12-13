@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.0] - 2026-12-13
+
+No migrations, no new dependencies, nothing to set in Dokploy.
+
+### Changed
+- **Lead page, new layout.** A fixed column on the left (own scroll) with the review bar (← K · Draft n of N · J →) as wide as the column, then Contact, About (shortened, "Show all"), Lead, Why it was lost (when lost) and Notes; the Do not contact and Became a client notices sit at its top. On the right, two tabs with their own links: **Emails** and **Estimates**. The page no longer scrolls as a whole, so the app sidebar and header stay put.
+- **Emails as an inbox.** One line per email (kind icon, subject with the start of the text, status, date), filters All / Sent / Replies / Drafts. A click opens the email in the same card (From, To, Date, text, the rest of its thread, newer/older, Reply, Back to draft for a queued one). A lead with a draft to review opens on the draft. Replies count as read when opened, not when the page loads; the tab shows "n new".
+- **New lead drawer:** no "Why it was lost" or "Do not contact" when creating; Labels are a dropdown with several choices, like task labels.
+
+### Added
+- Gmail's own "Unsubscribe" (our List-Unsubscribe header sends a mail with the subject "unsubscribe") now marks the lead Do not contact and keeps the request on the lead. Only senders that are leads are acted on.
+
 ## [0.53.1] - 2026-12-12
 
 One migration in `crm` (adds `Company.email_footer`, empty). No new dependencies, nothing to set in Dokploy.

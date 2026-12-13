@@ -1,9 +1,9 @@
 {% load tz %}{# The draft to review on the lead's page: autosaves, then Queue / Send first / Skip / Do not contact. #}
 {% with input="w-full bg-elevated border border-border-subtle rounded-control px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-border-strong focus:ring-1 focus:ring-border-strong focus:outline-none" %}
-<section id="lead-draft" class="border border-accent/40 rounded-card bg-panel/50 overflow-hidden" aria-label="Draft">
+<section id="lead-draft" class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Draft">
     <div class="px-4 py-2 border-b border-border-subtle bg-panel/80 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <i data-lucide="mail" class="w-3.5 h-3.5 text-zinc-500"></i>
-        <h2 class="text-sm font-medium text-zinc-100">Draft</h2>
+        <a href="{% url 'lead_emails' lead.pk %}" class="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-2.5 py-1 rounded-control text-xs text-zinc-300 hover:bg-hover"><i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>Emails</a>
+        <h2 class="text-sm font-medium text-zinc-100 ml-1">Draft</h2>
         <span class="text-[11px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 whitespace-nowrap">To review</span>
         {% if email_templates %}
         <label for="draft-template" class="ml-3 text-[11px] uppercase tracking-wide text-zinc-500">Template</label>

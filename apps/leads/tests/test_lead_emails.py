@@ -87,7 +87,13 @@ class TestLeadPage:
         )
         listing = signed_in.get(reverse('lead_list'), {'email': 'unread'})
         assert lead.name.encode() in listing.content
-        signed_in.get(reverse('lead_detail', args=[lead.pk]))
+        page = signed_in.get(reverse('lead_detail', args=[lead.pk]))
+        assert b'1 new' in page.content
+        # Seeing the list does not read it: opening the email does.
+        assert ClientMessage.objects.filter(state=ClientMessage.RECEIVED, read_at__isnull=True).exists()
+        reply = ClientMessage.objects.get(state=ClientMessage.RECEIVED)
+        opened = signed_in.get(reverse('lead_email_open', args=[lead.pk, reply.pk]))
+        assert opened.status_code == 200 and b'bob@roof.co.uk' in opened.content
         assert not ClientMessage.objects.filter(state=ClientMessage.RECEIVED, read_at__isnull=True).exists()
 
     def test_settings_pages_render(self, signed_in, mailbox):
@@ -114,3 +120,33 @@ class TestImportDraft:
 
         with pytest.raises(ValidationError):
             imports.import_lead(admin, {'name': 'X', 'email': 'a@x.com', 'draft': draft})
+
+
+class TestLeadPageLayout:
+    def test_draft_opens_first_and_the_list_stays_reachable(self, signed_in, mailbox):
+        lead = LeadFactory(email='info@roof.co.uk')
+        sent = ClientMessage.objects.create(
+            lead=lead, kind=ClientMessage.EMAIL, state=ClientMessage.SENT, subject='First', body='Hello there',
+            recipients='info@roof.co.uk', mailbox=mailbox, gmail_thread_id='t1',
+        )
+        draft = ClientMessage.objects.create(
+            lead=lead, kind=ClientMessage.EMAIL, state=ClientMessage.DRAFT, subject='Second', body='Follow up',
+            recipients='info@roof.co.uk',
+        )
+        page = signed_in.get(reverse('lead_detail', args=[lead.pk])).content.decode()
+        assert 'id="lead-draft"' in page and 'id="lead-emails"' not in page
+        listing = signed_in.get(reverse('lead_emails', args=[lead.pk])).content.decode()
+        assert 'id="lead-emails"' in listing and reverse('lead_email_open', args=[lead.pk, sent.pk]) in listing
+        assert reverse('lead_email_open', args=[lead.pk, draft.pk]) in listing
+        opened = signed_in.get(reverse('lead_email_open', args=[lead.pk, sent.pk])).content.decode()
+        assert 'id="lead-email"' in opened and 'Hello there' in opened
+
+    def test_another_leads_email_is_not_found(self, signed_in, mailbox):
+        lead, other = LeadFactory(), LeadFactory()
+        theirs = ClientMessage.objects.create(lead=other, kind=ClientMessage.EMAIL, state=ClientMessage.SENT, body='x')
+        assert signed_in.get(reverse('lead_email_open', args=[lead.pk, theirs.pk])).status_code == 404
+
+    def test_new_lead_drawer_has_no_lost_or_do_not_contact(self, signed_in):
+        html = signed_in.get(reverse('lead_create')).content.decode()
+        assert 'name="lost_reason"' not in html and 'name="do_not_contact"' not in html
+        assert 'Add labels' in html

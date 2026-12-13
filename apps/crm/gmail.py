@@ -159,5 +159,9 @@ class Gmail:
             if not page:
                 return messages, latest
 
+    def search(self, query):
+        """Messages matching a Gmail search (first page is enough here): ``[{id, threadId}]``."""
+        return self.call('GET', '/messages', params={'q': query, 'maxResults': 100}).get('messages', [])
+
     def message(self, message_id):
         return self.call('GET', f'/messages/{message_id}', params={'format': 'full'})

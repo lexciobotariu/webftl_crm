@@ -1,0 +1,66 @@
+{# One email of the lead, opened in place of the list: headers, the text, the rest of its thread, Reply. #}
+{% with tag="px-1.5 py-0.5 rounded text-[11px] whitespace-nowrap" btn="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-2.5 py-1 rounded-control text-xs text-zinc-300 hover:bg-hover" message=opened %}
+<section id="lead-email" class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Email"
+         data-email-prev="{% if opened_prev %}{% url 'lead_email_open' lead.pk opened_prev.pk %}{% endif %}" data-email-next="{% if opened_next %}{% url 'lead_email_open' lead.pk opened_next.pk %}{% endif %}">
+    <div class="px-3 py-2 border-b border-border-subtle bg-panel/80 flex flex-wrap items-center gap-2">
+        <a href="{% url 'lead_emails' lead.pk %}" class="{{ btn }}"><i data-lucide="chevron-left" class="w-3.5 h-3.5"></i>Emails</a>
+        <span class="text-xs text-zinc-500">{{ opened_index }} of {{ emails|length }}</span>
+        <span class="ml-auto flex items-center gap-2">
+            {% if opened_prev %}<a href="{% url 'lead_email_open' lead.pk opened_prev.pk %}" class="{{ btn }}" title="Newer email"><i data-lucide="arrow-up" class="w-3.5 h-3.5"></i></a>{% endif %}
+            {% if opened_next %}<a href="{% url 'lead_email_open' lead.pk opened_next.pk %}" class="{{ btn }}" title="Older email"><i data-lucide="arrow-down" class="w-3.5 h-3.5"></i></a>{% endif %}
+            {% if message.state == 'queued' %}
+            <button hx-post="{% url 'lead_email_action' lead.pk message.pk 'unqueue' %}" hx-swap="none" class="{{ btn }}"><i data-lucide="undo-2" class="w-3.5 h-3.5"></i>Back to draft</button>
+            {% endif %}
+            {% if can_reply and message.gmail_thread_id %}
+            <button type="button" class="{{ btn }}" onclick="const form = document.getElementById('lead-reply'); form.hidden = false; form.querySelector('textarea').focus();"><i data-lucide="reply" class="w-3.5 h-3.5"></i>Reply</button>
+            {% endif %}
+            {% if not lead.do_not_contact and not lead.is_converted %}
+            <button hx-get="{% url 'lead_edit' lead.pk %}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer"
+                    class="inline-flex items-center gap-1.5 bg-error/10 border border-error/20 text-error px-2.5 py-1 rounded-control text-xs hover:bg-error/20"><i data-lucide="ban" class="w-3.5 h-3.5"></i>Do not contact</button>
+            {% endif %}
+        </span>
+    </div>
+    <div class="px-4 py-3.5 border-b border-border-subtle">
+        <h2 class="text-[15px] font-semibold text-zinc-100 flex flex-wrap items-center gap-2">{{ message.subject|default:"(no subject)" }} {% include "leads/partials/_email_kind.html" with part="tag" %}</h2>
+        <dl class="mt-2.5 grid grid-cols-[56px_1fr] gap-x-3 gap-y-1 text-xs">
+            <dt class="text-zinc-500">From</dt><dd class="text-zinc-300 break-all">{% if message.is_received %}{{ message.sender }}{% elif message.mailbox %}{{ message.mailbox.email }}{% elif message.author %}{% firstof message.author.name message.author.email %}{% else %}The app{% endif %}</dd>
+            <dt class="text-zinc-500">To</dt><dd class="text-zinc-300 break-all">{% if message.is_received %}{% firstof message.recipients message.mailbox.email %}{% else %}{{ message.recipients|default:"—" }}{% endif %}</dd>
+            <dt class="text-zinc-500">Date</dt><dd class="text-zinc-300">{% firstof message.sent_at|date:"D j M Y, H:i" message.created_at|date:"D j M Y, H:i" %}{% if message.author and not message.is_received %} · by {% firstof message.author.name message.author.email %}{% endif %}</dd>
+            {% if message.estimate_id %}<dt class="text-zinc-500">Estimate</dt><dd><a href="{% url 'estimate_detail' message.estimate_id %}" class="text-zinc-300 underline hover:text-zinc-100">{{ message.estimate.number_label }}</a></dd>{% endif %}
+        </dl>
+        {% if message.failed and message.error %}<p class="mt-2 text-xs text-error">{{ message.error }}</p>{% endif %}
+        {% if message.looks_like_unsubscribe and not lead.do_not_contact %}
+        <p class="mt-2 flex items-center gap-2 text-xs text-amber-300">
+            <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>Looks like they asked to stop.
+            <a href="#" hx-get="{% url 'lead_edit' lead.pk %}" hx-target="#slide-over" hx-swap="innerHTML" data-after-success="open-drawer" class="underline">Mark Do not contact</a>
+        </p>
+        {% endif %}
+    </div>
+    <div class="px-4 py-4 text-sm leading-relaxed text-zinc-200 whitespace-pre-line break-words min-h-[8rem]">{{ message.body }}</div>
+    {% if can_reply and message.gmail_thread_id %}
+    <form id="lead-reply" hidden hx-post="{% url 'lead_reply' lead.pk %}" hx-swap="none" class="px-4 py-3 border-t border-border-subtle space-y-2">
+        {% csrf_token %}
+        <label for="lead-reply-body" class="sr-only">Reply</label>
+        <textarea id="lead-reply-body" name="body" rows="6" placeholder="Your reply. It goes out now, in the same Gmail thread."
+                  onkeydown="if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); this.form.requestSubmit(); }"
+                  class="w-full bg-elevated border border-border-subtle rounded-control px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-border-strong focus:outline-none"></textarea>
+        <div class="flex items-center gap-2">
+            <button type="submit" class="bg-accent text-on-accent px-3 py-1.5 rounded-control text-xs font-medium hover:bg-accent-hover" title="Send (Ctrl/⌘ Enter)">Send reply</button>
+            <button type="button" onclick="this.form.hidden = true" class="text-xs text-zinc-500 hover:text-zinc-300">Cancel</button>
+        </div>
+    </form>
+    {% endif %}
+    {% if thread %}
+    <div class="px-4 py-2.5 border-t border-border-subtle">
+        <div class="text-[11px] text-zinc-500 mb-1">Also in this thread</div>
+        {% for message in thread %}
+        <a href="{% url 'lead_email_open' lead.pk message.pk %}" class="grid grid-cols-[18px_minmax(0,1fr)_88px] gap-3 items-center py-1.5 hover:bg-white/[0.03] rounded">
+            {% include "leads/partials/_email_kind.html" with part="icon" %}
+            <span class="truncate text-sm text-zinc-200">{{ message.subject|default:"(no subject)" }} <span class="text-zinc-500">— {{ message.body|truncatechars:120 }}</span></span>
+            <span class="text-right text-xs text-zinc-500 tabular-nums">{% firstof message.sent_at|date:"j M H:i" message.created_at|date:"j M H:i" %}</span>
+        </a>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endwith %}
