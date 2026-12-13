@@ -437,9 +437,10 @@ def lead_email_new(request, pk):
     from apps.crm import outbox
 
     lead = _lead_or_404(request.user, pk)
-    if not lead.open_draft:
-        outbox.create_draft(lead, subject='', body='', user=request.user)
-    return _redirect(reverse('lead_detail', args=[lead.pk]) + '#lead-draft')
+    draft = lead.open_draft or outbox.create_draft(lead, subject='', body='', user=request.user)
+    # The draft's own URL (no #fragment): a redirect that only changes the fragment
+    # of the page you are on does not reload it.
+    return _redirect(reverse('lead_email_open', args=[lead.pk, draft.pk]))
 
 
 @login_required
@@ -482,7 +483,7 @@ def lead_email_template(request, pk, message_pk):
         outbox.apply_template(message, template)
     except ValidationError as exc:
         return HttpResponse(exc.messages[0], status=400)
-    return _redirect(reverse('lead_detail', args=[lead.pk]) + '#lead-draft')
+    return _redirect(reverse('lead_email_open', args=[lead.pk, message.pk]))
 
 
 @login_required

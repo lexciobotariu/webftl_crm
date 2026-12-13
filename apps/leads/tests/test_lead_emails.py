@@ -38,9 +38,12 @@ def _draft(lead, **kwargs):
 class TestLeadPage:
     def test_write_email_opens_one_draft(self, signed_in, mailbox):
         lead = LeadFactory(email='info@roof.co.uk')
-        signed_in.post(reverse('lead_email_new', args=[lead.pk]))
+        first = signed_in.post(reverse('lead_email_new', args=[lead.pk]))
         signed_in.post(reverse('lead_email_new', args=[lead.pk]))
         assert lead.messages.filter(state=ClientMessage.DRAFT).count() == 1
+        draft = lead.messages.get(state=ClientMessage.DRAFT)
+        # Its own URL, without a #fragment, so the browser loads it even from /leads/<pk>/.
+        assert first['HX-Redirect'] == reverse('lead_email_open', args=[lead.pk, draft.pk])
         page = signed_in.get(reverse('lead_detail', args=[lead.pk]))
         assert page.status_code == 200 and b'lead-draft' in page.content
 
