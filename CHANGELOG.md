@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.1] - 2026-12-13
+
+### Fixed
+- "Write email" and changing a draft's template showed the loader but not the draft until a refresh: they sent the browser to the same page with only a #fragment, which does not reload it. They now open the draft's own page.
+
 ## [0.54.0] - 2026-12-13
 
 No migrations, no new dependencies, nothing to set in Dokploy.
