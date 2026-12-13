@@ -406,23 +406,11 @@ def lead_convert(request, pk):
 
 
 def review_queue():
-    """Leads with a draft to review, oldest draft first (J/K and "next after Queue")."""
+    """Leads with a draft to review, oldest draft first (J/K)."""
     ids = ClientMessage.objects.filter(
         state=ClientMessage.DRAFT, lead__isnull=False, lead__client__isnull=True,
     ).order_by('pk').values_list('lead_id', flat=True)
     return list(dict.fromkeys(ids))
-
-
-def _after(lead_pk, before):
-    """Where to go once ``lead_pk``'s draft is handled: the next lead to review, else the lead."""
-    remaining = review_queue()
-    if before and lead_pk in before:
-        later = [pk for pk in before[before.index(lead_pk) + 1:] if pk in remaining]
-        if later:
-            return reverse('lead_detail', args=[later[0]])
-    if remaining:
-        return reverse('lead_detail', args=[remaining[0]])
-    return reverse('lead_detail', args=[lead_pk])
 
 
 def _draft_or_404(lead, message_pk):
@@ -495,7 +483,6 @@ def lead_email_action(request, pk, message_pk, action):
 
     lead = _lead_or_404(request.user, pk)
     message = _draft_or_404(lead, message_pk)
-    before = review_queue()
     try:
         if message.state == ClientMessage.DRAFT and ('subject' in request.POST or 'body' in request.POST):
             outbox.update_draft(message, subject=request.POST.get('subject'), body=request.POST.get('body'),
@@ -517,8 +504,8 @@ def lead_email_action(request, pk, message_pk, action):
             return HttpResponse('Unknown action.', status=400)
     except ValidationError as exc:
         return HttpResponse(exc.messages[0], status=400)
-    url = _after(lead.pk, before) if action != 'unqueue' else reverse('lead_detail', args=[lead.pk])
-    response = _redirect(url)
+    # Stay on the lead: the email shows read-only with its new state (J goes on to the next draft).
+    response = _redirect(reverse('lead_email_open', args=[lead.pk, message.pk]))
     response['HX-Trigger'] = json.dumps({'infoToast': {'target': 'body', 'message': note}})
     return response
 

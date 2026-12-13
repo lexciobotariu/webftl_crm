@@ -55,14 +55,17 @@ class TestLeadPage:
         draft.refresh_from_db()
         assert (draft.subject, draft.body) == ('New', 'Text')
 
-    def test_queue_goes_to_the_next_lead_to_review(self, signed_in, mailbox):
+    def test_queue_stays_on_the_lead_and_j_goes_on(self, signed_in, mailbox):
         first, second = LeadFactory(), LeadFactory()
         draft = _draft(first)
         _draft(second)
         response = signed_in.post(reverse('lead_email_action', args=[first.pk, draft.pk, 'first']), {'subject': 'Edited'})
         assert response.status_code in (200, 204, 302)
         target = response.get('HX-Location') or response.get('HX-Redirect') or response.get('Location')
-        assert reverse('lead_detail', args=[second.pk]) in target
+        assert target == reverse('lead_email_open', args=[first.pk, draft.pk])
+        page = signed_in.get(target).content.decode()
+        assert 'id="lead-email"' in page and 'Back to draft' in page
+        assert f'data-review-next="{reverse("lead_detail", args=[second.pk])}"' in page
         assert json.loads(response['HX-Trigger'])['infoToast']['message'].startswith('Queued')
         draft.refresh_from_db()
         assert draft.state == ClientMessage.QUEUED and draft.send_first and draft.subject == 'Edited'

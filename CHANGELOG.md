@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.54.2] - 2026-12-13
+
+### Changed
+- Queue, Send first, Skip and Do not contact on a draft keep you on the lead: the email shows read-only with its new state (and Back to draft). J, or the arrow in the review bar, goes on to the next draft. Before, the page jumped to the next lead to review without saying so.
+
 ## [0.54.1] - 2026-12-13
 
 ### Fixed
