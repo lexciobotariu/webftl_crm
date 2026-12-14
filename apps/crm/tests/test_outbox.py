@@ -396,6 +396,17 @@ class TestUnsubscribe:
         outbox.sync_mailbox(mailbox, gmail)  # seen once
         assert ClientMessage.objects.filter(gmail_id='u1').count() == 1
 
+    def test_apple_mail_unsubscribe_is_not_an_auto_reply(self, gmail, mailbox, lead):
+        mail = self._mail('u4', 'apple', 'info@roof.co.uk', 'unsubscribe',
+                          'Apple Mail sent this email to unsubscribe from the message.')
+        mail['payload']['headers'].append({'name': 'Auto-Submitted', 'value': 'auto-generated'})
+        gmail.search_items = [{'id': 'u4', 'threadId': 'apple'}]
+        gmail.messages['u4'] = mail
+        outbox.sync_mailbox(mailbox, gmail)
+        lead.refresh_from_db()
+        assert lead.do_not_contact and lead.status.kind == LeadStatus.LOST
+        assert not ClientMessage.objects.get(gmail_id='u4').is_auto_reply
+
     def test_unknown_sender_or_other_subject_is_ignored(self, gmail, mailbox, lead):
         gmail.search_items = [{'id': 'u2', 'threadId': 'x'}, {'id': 'u3', 'threadId': 'y'}]
         gmail.messages['u2'] = self._mail('u2', 'x', 'someone@else.com', 'unsubscribe')

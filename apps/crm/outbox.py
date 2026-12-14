@@ -473,7 +473,10 @@ def _record(mailbox, gmail, data, known):
     else:
         message.state = ClientMessage.RECEIVED
         message.is_bounce = _is_bounce(payload, sender)
-        message.is_auto_reply = not message.is_bounce and _is_auto_reply(payload, subject)
+        # An unsubscribe is sent by the mail app (Apple Mail marks it Auto-Submitted), but it is a request.
+        message.is_auto_reply = (
+            not message.is_bounce and not _is_unsubscribe(subject) and _is_auto_reply(payload, subject)
+        )
     message.save()
     ClientMessage.objects.filter(pk=message.pk).update(created_at=received_at)
     try:

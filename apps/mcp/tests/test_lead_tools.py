@@ -214,3 +214,22 @@ def test_unsubscribed_leads_are_backfilled(admin):
     other.refresh_from_db()
     assert gone.status.kind == LeadStatus.LOST and [label.name for label in gone.labels.all()] == ['Unsubscribed']
     assert other.status.kind == LeadStatus.OPEN and not other.labels.exists()
+
+
+def test_unsubscribe_taken_for_auto_reply_is_backfilled(admin):
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    from apps.clients.models import ClientMessage
+    from apps.leads.models import LeadStatus
+
+    migration = importlib.import_module('apps.leads.migrations.0010_unsubscribe_requests')
+    lead = LeadFactory(email='info@eress.co.uk')
+    ClientMessage.objects.create(lead=lead, kind=ClientMessage.EMAIL, state=ClientMessage.RECEIVED,
+                                 subject='unsubscribe', body='Apple Mail sent this', is_auto_reply=True)
+    migration.unsubscribe_requests(django_apps, None)
+    lead.refresh_from_db()
+    assert lead.do_not_contact and lead.status.kind == LeadStatus.LOST
+    assert [label.name for label in lead.labels.all()] == ['Unsubscribed']
+    assert not ClientMessage.objects.get(lead=lead).is_auto_reply
