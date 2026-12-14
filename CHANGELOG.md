@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.3] - 2026-12-14
+
+One data migration (leads 0010: leads with an unsubscribe email that was taken for an auto reply get Do not contact, the label and Lost). No new dependencies, nothing to set in Dokploy.
+
+### Fixed
+- Apple Mail's unsubscribe email (subject "unsubscribe", sent with `Auto-Submitted`) was stored as an auto reply, so the lead was not marked. An unsubscribe is never an auto reply now.
+
 ## [0.55.2] - 2026-12-14
 
 One data migration (leads 0009: leads that already unsubscribed get the label and move to Lost). No new dependencies, nothing to set in Dokploy.
