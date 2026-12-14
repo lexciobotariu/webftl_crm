@@ -389,6 +389,8 @@ class TestUnsubscribe:
         outbox.sync_mailbox(mailbox, gmail)
         lead.refresh_from_db()
         assert lead.do_not_contact and lead.do_not_contact_reason == 'Unsubscribed'
+        assert lead.status.kind == LeadStatus.LOST and lead.lost_reason == 'Unsubscribed'
+        assert list(lead.labels.values_list('name', flat=True)) == ['Unsubscribed']
         assert BlockedContact.objects.filter(value='info@roof.co.uk').exists()
         assert ClientMessage.objects.filter(lead=lead, gmail_id='u1', state=ClientMessage.RECEIVED).exists()
         outbox.sync_mailbox(mailbox, gmail)  # seen once

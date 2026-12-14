@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.2] - 2026-12-14
+
+One data migration (leads 0009: leads that already unsubscribed get the label and move to Lost). No new dependencies, nothing to set in Dokploy.
+
+### Changed
+- An unsubscribe (the email Gmail's or Apple Mail's "Unsubscribe" sends, subject "unsubscribe") now closes the lead like a bounce: label **Unsubscribed** (orange, created when missing), Do not contact, Lost with the reason "Unsubscribed" while it is open, and its draft or queued email skipped. Before, it was only marked Do not contact.
+
 ## [0.55.1] - 2026-12-14
 
 One data migration (leads 0008: leads whose email already bounced get the treatment below). No new dependencies, nothing to set in Dokploy.

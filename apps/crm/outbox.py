@@ -502,43 +502,44 @@ def _record(mailbox, gmail, data, known):
     return message
 
 
-BOUNCED_LABEL = 'Bounced'
-BOUNCED_COLOR = '#ef4444'
-BOUNCED_REASON = 'Email bounced'
+BOUNCED = ('Bounced', '#ef4444', 'Email bounced', 'Skipped: an earlier email bounced.')
+UNSUBSCRIBED = ('Unsubscribed', '#f97316', 'Unsubscribed', 'Skipped: they unsubscribed.')
 
 
-def _bounced(lead):
-    """The lead's email does not get through: label Bounced, Do not contact, and Lost while it is open."""
+def _close(lead, how):
+    """Stop contacting the lead: its label, Do not contact, Lost while it is open, drafts and queued skipped."""
     from apps.leads.imports import mark_do_not_contact
     from apps.leads.models import LeadLabel, LeadStatus
 
-    label = LeadLabel.objects.filter(name__iexact=BOUNCED_LABEL).first() or LeadLabel.objects.create(
-        name=BOUNCED_LABEL, color=BOUNCED_COLOR, position=LeadLabel.objects.count(),
+    name, color, reason, skipped = how
+    label = LeadLabel.objects.filter(name__iexact=name).first() or LeadLabel.objects.create(
+        name=name, color=color, position=LeadLabel.objects.count(),
     )
     lead.labels.add(label)
     if not lead.do_not_contact:
-        mark_do_not_contact(lead, reason=BOUNCED_REASON)
+        mark_do_not_contact(lead, reason=reason)
     lost = LeadStatus.first_of(LeadStatus.LOST)
     if lost is not None and lead.status.is_open and not lead.is_converted:
         lead.status = lost
-        lead.lost_reason = lead.lost_reason or BOUNCED_REASON
+        lead.lost_reason = lead.lost_reason or reason
         lead.save(update_fields=['status', 'lost_reason', 'updated_at'])
     for draft in lead.messages.filter(state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED)):
         draft.state = ClientMessage.SKIPPED
-        draft.error = 'Skipped: an earlier email bounced.'
+        draft.error = skipped
         draft.save(update_fields=['state', 'error', 'updated_at'])
 
 
+def _bounced(lead):
+    _close(lead, BOUNCED)
+
+
 def _is_unsubscribe(subject):
-    """The mail Gmail's "Unsubscribe" link sends (our List-Unsubscribe header): subject "unsubscribe"."""
+    """The mail an "Unsubscribe" link sends (Gmail, Apple Mail; our List-Unsubscribe header): subject "unsubscribe"."""
     return subject.strip().lower().startswith('unsubscribe')
 
 
 def _unsubscribe(lead):
-    from apps.leads.imports import mark_do_not_contact
-
-    if not lead.do_not_contact:
-        mark_do_not_contact(lead, reason='Unsubscribed')
+    _close(lead, UNSUBSCRIBED)
 
 
 def sync_unsubscribes(mailbox, gmail):
