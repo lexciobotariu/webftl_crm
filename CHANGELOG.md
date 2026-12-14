@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.0] - 2026-12-14
+
+One data migration (leads 0007: connected agents that may change leads also get the new `leads:send` permission, so nothing has to be reconnected). No new dependencies, nothing to set in Dokploy.
+
+### Changed
+- "Send first" on a lead's draft is now **Send now**: the email goes out at once through Gmail, outside the queue, the sending window and the pause between emails. It counts towards the mailbox's daily limit (the queue sends fewer that day) but goes out even when the limit is reached. Do not contact and the blocked list still apply. A queued email also has Send now, next to Back to draft.
+
+### Added
+- MCP tool `send_lead_draft` (`when`: `queue` or `now`) so an agent can put a lead's draft in the queue or send it at once. It needs a new permission, "Send emails to leads" (`leads:send`): ticked by default on the consent page and given to existing connections, but it can be unticked when connecting an app that should only write drafts.
+
 ## [0.54.2] - 2026-12-13
 
 ### Changed

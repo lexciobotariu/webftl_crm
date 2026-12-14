@@ -136,3 +136,44 @@ class TestTemplateTools:
         saved = ok(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive', variables={'finding': 'X.'}))
         assert saved['draft']['body'] == 'Hi,\n\nX.'
         assert 'needs' in refused(leads_mcp.call('save_lead_draft', lead=lead.pk, template='inactive'))
+
+
+class TestSendTool:
+    @pytest.fixture
+    def gmail(self, monkeypatch):
+        from apps.crm import outbox
+        from apps.crm.models import Mailbox
+        from apps.crm.tests.test_outbox import FakeGmail
+
+        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', is_default=True)
+        fake = FakeGmail()
+        monkeypatch.setattr(outbox, 'Gmail', lambda mailbox=None: fake)
+        return fake
+
+    def test_needs_the_send_scope(self, leads_mcp):
+        names = {tool['name'] for tool in leads_mcp.rpc('tools/list')['result']['tools']}
+        assert 'save_lead_draft' in names and 'send_lead_draft' not in names
+
+    def test_queue_then_send_now(self, client, admin, gmail):
+        mcp = McpClient(client, make_token(admin, scope=LEADS + ' leads:send'))
+        lead = LeadFactory(email='info@roof.co.uk')
+        ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Hi', body='Hello'))
+        queued = ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue'))
+        assert queued['state'] == 'queued' and not gmail.sent
+        sent = ok(mcp.call('send_lead_draft', lead=lead.pk, when='now'))
+        assert sent['state'] == 'sent' and sent['to'] == 'info@roof.co.uk' and len(gmail.sent) == 1
+        assert 'no draft' in refused(mcp.call('send_lead_draft', lead=lead.pk, when='now')).lower()
+
+
+def test_existing_tokens_get_the_send_scope(admin):
+    import importlib
+
+    from django.apps import apps as django_apps
+    from oauth2_provider.models import AccessToken
+
+    migration = importlib.import_module('apps.leads.migrations.0007_existing_agents_may_send')
+    make_token(admin, scope=LEADS)
+    make_token(admin, scope='leads:read')
+    migration.add_send_scope(django_apps, None)
+    writer, reader = (token.scope.split() for token in AccessToken.objects.order_by('pk'))
+    assert 'leads:send' in writer and 'leads:send' not in reader
