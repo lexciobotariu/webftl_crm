@@ -240,6 +240,15 @@ class TestSync:
         assert sent.state == ClientMessage.FAILED
         assert imports.blocked_entry('info@roof.co.uk', 'roof.co.uk') is not None
 
+    def test_bounce_from_a_security_gateway_by_its_subject(self, gmail, sent, lead, mailbox):
+        gmail.history_items = [{'id': 'b2', 'threadId': 't1'}]
+        gmail.messages['b2'] = _gmail_message('b2', 't1', 'Email Security <notify@gateway.example>',
+                                              '550 5.7.1 rejected by the Spam filter', subject='** Message blocked **')
+        outbox.sync_mailbox(mailbox)
+        assert ClientMessage.objects.get(gmail_id='b2').is_bounce
+        lead.refresh_from_db()
+        assert lead.status.name == 'Contacted'
+
     def test_answer_from_gmail_itself_is_logged_as_sent(self, gmail, sent, lead, mailbox):
         gmail.history_items = [{'id': 'o1', 'threadId': 't1'}]
         gmail.messages['o1'] = _gmail_message('o1', 't1', 'contact@webftl.com', 'Following up', labels=['SENT'])

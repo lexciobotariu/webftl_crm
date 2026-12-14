@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.55.1] - 2026-12-14
+
+No migrations, no new dependencies, nothing to set in Dokploy.
+
+### Fixed
+- Bounces no longer count as unread replies: not in the Leads badge in the sidebar, the "Unread replies" filter, the "n new" badge on a lead or the bold rows of its emails. Auto replies were already left out of the sidebar and now are everywhere.
+- Bounces from mail security gateways (subject like "** Message blocked **", "Undeliverable", "Mail delivery failed") are recognised as bounces even when they do not come from mailer-daemon or postmaster: the email is marked Not sent and the address blocked.
+
 ## [0.55.0] - 2026-12-14
 
 One data migration (leads 0007: connected agents that may change leads also get the new `leads:send` permission, so nothing has to be reconnected). No new dependencies, nothing to set in Dokploy.

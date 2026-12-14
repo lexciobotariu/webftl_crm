@@ -420,11 +420,19 @@ def strip_quoted(text):
     return '\n'.join(lines).strip() or text.strip()
 
 
+BOUNCE_SUBJECTS = (
+    'undelivered mail', 'undeliverable', 'delivery status notification', 'mail delivery failed',
+    'delivery failure', 'returned mail', 'message blocked', 'failure notice',
+)
+
+
 def _is_bounce(payload, sender):
     address = parseaddr(sender)[1].lower()
+    subject = _header(payload, 'Subject').lower()
     return (
         address.startswith(('mailer-daemon@', 'postmaster@'))
         or 'report-type=delivery-status' in _header(payload, 'Content-Type').lower()
+        or subject.lstrip('* ').startswith(BOUNCE_SUBJECTS)
     )
 
 

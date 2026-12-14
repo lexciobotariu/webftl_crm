@@ -86,7 +86,10 @@ def _filtered(request, leads):
     if request.GET.get('email') == 'draft':
         leads = leads.filter(messages__state=ClientMessage.DRAFT, client__isnull=True).distinct()
     elif request.GET.get('email') == 'unread':
-        leads = leads.filter(messages__state=ClientMessage.RECEIVED, messages__read_at__isnull=True).distinct()
+        leads = leads.filter(
+            messages__state=ClientMessage.RECEIVED, messages__read_at__isnull=True,
+            messages__is_bounce=False, messages__is_auto_reply=False,
+        ).distinct()
     return leads, query
 
 
@@ -246,7 +249,7 @@ def lead_detail(request, pk, tab='', message_pk=None):
         'opened_index': index + 1 if index is not None else None,
         'opened_prev': emails[index - 1] if index else None,
         'opened_next': emails[index + 1] if index is not None and index + 1 < len(emails) else None,
-        'unread_count': sum(1 for message in emails if message.is_received and message.read_at is None),
+        'unread_count': sum(1 for message in emails if message.is_unread_reply),
         'email_counts': {
             'sent': sum(1 for message in emails if message.state in (ClientMessage.SENT, ClientMessage.QUEUED)),
             'replies': sum(1 for message in emails if message.is_received),
