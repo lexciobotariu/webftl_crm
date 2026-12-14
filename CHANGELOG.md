@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.56.0] - 2026-12-14
+
+No migrations, no new dependencies, nothing to set in Dokploy.
+
+### Added
+- **Queue first** on a lead's draft, next to Queue and Send now: the email goes to the front of the queue and leaves first in the next sending window (for an answer someone is waiting for, without sending outside the window). A queued email has **Move to front**.
+- MCP `send_lead_draft` takes `when="first"` too.
+
 ## [0.55.3] - 2026-12-14
 
 One data migration (leads 0010: leads with an unsubscribe email that was taken for an auto reply get Do not contact, the label and Lost). No new dependencies, nothing to set in Dokploy.

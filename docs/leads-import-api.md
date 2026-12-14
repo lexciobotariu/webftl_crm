@@ -57,7 +57,7 @@ HTTP errors: 401 without a valid token (refresh it), 403 when the person's prese
 | `add_lead_note` | leads:write | `lead`, `text` |
 | `mark_do_not_contact` | leads:write | `lead`, `reason` → flags the lead and puts its email on the do-not-contact list |
 | `save_lead_draft` | leads:write | `lead` + `template` and `variables`, or `subject` and `body` → writes or replaces the lead's draft. Never sends |
-| `send_lead_draft` | leads:write + leads:send | `lead`, `when` (`queue`: into the send queue, goes out in the sending window one by one; `now`: at once, also when already queued) → `{lead, state, result, subject, to, url}`. Refused for Do not contact |
+| `send_lead_draft` | leads:write + leads:send | `lead`, `when` (`queue`: into the send queue, goes out in the sending window one by one; `first`: at the front of the queue; `now`: at once, also when already queued) → `{lead, state, result, subject, to, url}`. Refused for Do not contact |
 | `list_email_templates` | leads:read | → active templates: `key`, `name`, `subject`, `body`, `variables` |
 
 Not available: deletes, estimated value/estimates, sending email.

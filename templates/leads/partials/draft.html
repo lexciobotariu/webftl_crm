@@ -1,4 +1,4 @@
-{% load tz %}{# The draft to review on the lead's page: autosaves, then Queue / Send now / Skip / Do not contact. #}
+{% load tz %}{# The draft to review on the lead's page: autosaves, then Queue / Queue first / Send now / Skip / Do not contact. #}
 {% with input="w-full bg-elevated border border-border-subtle rounded-control px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-border-strong focus:ring-1 focus:ring-border-strong focus:outline-none" %}
 <section id="lead-draft" class="border border-border-subtle rounded-card bg-panel/50 overflow-hidden" aria-label="Draft">
     <div class="px-4 py-2 border-b border-border-subtle bg-panel/80 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -51,6 +51,9 @@
             <button id="draft-queue" type="button" hx-post="{% url 'lead_email_action' lead.pk draft.pk 'queue' %}" hx-include="#draft-form" hx-swap="none"
                     title="Queue (Ctrl/⌘ Enter)" aria-keyshortcuts="Control+Enter Meta+Enter"
                     class="inline-flex items-center gap-1.5 bg-accent text-on-accent px-3 py-1.5 rounded-control text-xs font-medium hover:bg-accent-hover transition-colors"><i data-lucide="send" class="w-3.5 h-3.5"></i>Queue</button>
+            <button type="button" hx-post="{% url 'lead_email_action' lead.pk draft.pk 'first' %}" hx-include="#draft-form" hx-swap="none"
+                    title="Put it at the front of the queue: it goes out first in the next sending window"
+                    class="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-3 py-1.5 rounded-control text-xs text-zinc-200 hover:bg-hover"><i data-lucide="list-start" class="w-3.5 h-3.5"></i>Queue first</button>
             <button type="button" hx-post="{% url 'lead_email_action' lead.pk draft.pk 'now' %}" hx-include="#draft-form" hx-swap="none"
                     hx-disable="this" title="Send it now, outside the queue and the sending window"
                     class="inline-flex items-center gap-1.5 bg-elevated border border-border-subtle px-3 py-1.5 rounded-control text-xs text-zinc-200 hover:bg-hover"><i data-lucide="zap" class="w-3.5 h-3.5"></i>Send now</button>

@@ -9,6 +9,7 @@
             {% if opened_prev %}<a href="{% url 'lead_email_open' lead.pk opened_prev.pk %}" class="{{ btn }}" title="Newer email"><i data-lucide="arrow-up" class="w-3.5 h-3.5"></i></a>{% endif %}
             {% if opened_next %}<a href="{% url 'lead_email_open' lead.pk opened_next.pk %}" class="{{ btn }}" title="Older email"><i data-lucide="arrow-down" class="w-3.5 h-3.5"></i></a>{% endif %}
             {% if message.state == 'queued' %}
+            {% if not message.send_first %}<button hx-post="{% url 'lead_email_action' lead.pk message.pk 'first' %}" hx-swap="none" class="{{ btn }}" title="It goes out before the rest of the queue"><i data-lucide="list-start" class="w-3.5 h-3.5"></i>Move to front</button>{% endif %}
             <button hx-post="{% url 'lead_email_action' lead.pk message.pk 'now' %}" hx-swap="none" hx-disable="this" class="{{ btn }}" title="Send it now, outside the queue and the sending window"><i data-lucide="zap" class="w-3.5 h-3.5"></i>Send now</button>
             <button hx-post="{% url 'lead_email_action' lead.pk message.pk 'unqueue' %}" hx-swap="none" class="{{ btn }}"><i data-lucide="undo-2" class="w-3.5 h-3.5"></i>Back to draft</button>
             {% endif %}

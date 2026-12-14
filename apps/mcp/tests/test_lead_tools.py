@@ -160,6 +160,8 @@ class TestSendTool:
         ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Hi', body='Hello'))
         queued = ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue'))
         assert queued['state'] == 'queued' and not gmail.sent
+        ok(mcp.call('send_lead_draft', lead=lead.pk, when='first'))
+        assert lead.messages.get(state='queued').send_first
         sent = ok(mcp.call('send_lead_draft', lead=lead.pk, when='now'))
         assert sent['state'] == 'sent' and sent['to'] == 'info@roof.co.uk' and len(gmail.sent) == 1
         assert 'no draft' in refused(mcp.call('send_lead_draft', lead=lead.pk, when='now')).lower()
