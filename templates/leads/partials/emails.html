@@ -19,7 +19,7 @@
             class="border-b border-border-subtle last:border-b-0 {% if message.is_draft %}bg-amber-500/[0.03]{% endif %}">
             <a href="{% url 'lead_email_open' lead.pk message.pk %}" class="grid grid-cols-[18px_minmax(0,1fr)_auto_88px] gap-3 items-center px-3 py-2.5 hover:bg-white/[0.03]">
                 {% include "leads/partials/_email_kind.html" with part="icon" %}
-                <span class="truncate text-sm {% if message.is_received and not message.read_at %}font-semibold text-zinc-50{% else %}text-zinc-100{% endif %}">{{ message.subject|default:"(no subject)" }} <span class="font-normal text-zinc-500">— {{ message.body|truncatechars:160 }}</span></span>
+                <span class="truncate text-sm {% if message.is_unread_reply %}font-semibold text-zinc-50{% else %}text-zinc-100{% endif %}">{{ message.subject|default:"(no subject)" }} <span class="font-normal text-zinc-500">— {{ message.body|truncatechars:160 }}</span></span>
                 {% include "leads/partials/_email_kind.html" with part="tag" %}
                 <span class="text-right text-xs text-zinc-500 tabular-nums whitespace-nowrap">{% firstof message.sent_at|date:"j M H:i" message.created_at|date:"j M H:i" %}</span>
             </a>

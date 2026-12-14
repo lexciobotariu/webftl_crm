@@ -117,6 +117,17 @@ class TestLeadPage:
         assert opened.status_code == 200 and b'bob@roof.co.uk' in opened.content
         assert not ClientMessage.objects.filter(state=ClientMessage.RECEIVED, read_at__isnull=True).exists()
 
+    def test_bounces_are_not_unread_replies(self, signed_in, mailbox):
+        lead = LeadFactory()
+        ClientMessage.objects.create(
+            lead=lead, kind=ClientMessage.EMAIL, state=ClientMessage.RECEIVED, subject='Undelivered Mail',
+            body='Quota exceeded', sender='mailer-daemon@host.io', mailbox=mailbox, is_bounce=True,
+        )
+        listing = signed_in.get(reverse('lead_list'), {'email': 'unread'})
+        assert lead.name.encode() not in listing.content
+        assert listing.context['lead_replies_unread']() == 0
+        assert b'1 new' not in signed_in.get(reverse('lead_detail', args=[lead.pk])).content
+
     def test_settings_pages_render(self, signed_in, mailbox):
         assert signed_in.get(reverse('settings_mailboxes')).status_code == 200
 

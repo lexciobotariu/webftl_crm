@@ -186,6 +186,11 @@ class ClientMessage(models.Model):
         return self.state == self.RECEIVED
 
     @property
+    def is_unread_reply(self):
+        """A reply from a person nobody has opened yet (bounces and auto replies never count)."""
+        return self.is_received and self.read_at is None and not self.is_bounce and not self.is_auto_reply
+
+    @property
     def is_draft(self):
         return self.state == self.DRAFT
 

@@ -61,13 +61,13 @@ def permissions(request):
         return Todo.objects.filter(owner=user, is_completed=False).count()
 
     def lead_replies_unread():
-        # Replies to lead emails nobody has opened yet; only the sidebar asks.
+        # Replies to lead emails nobody has opened yet (not bounces or auto replies); only the sidebar asks.
         from apps.clients.models import ClientMessage
 
         if not user.has_app_permission('access_leads'):
             return 0
         return ClientMessage.objects.filter(
-            lead__isnull=False, state=ClientMessage.RECEIVED, read_at__isnull=True, is_auto_reply=False,
+            lead__isnull=False, state=ClientMessage.RECEIVED, read_at__isnull=True, is_auto_reply=False, is_bounce=False,
         ).values('lead').distinct().count()
 
     return {
