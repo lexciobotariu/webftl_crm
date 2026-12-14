@@ -197,3 +197,20 @@ def test_bounced_leads_are_backfilled(admin):
     assert bounced.do_not_contact and bounced.status.kind == LeadStatus.LOST
     assert [label.name for label in bounced.labels.all()] == ['Bounced']
     assert not fine.do_not_contact and fine.status.kind == LeadStatus.OPEN
+
+
+def test_unsubscribed_leads_are_backfilled(admin):
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    from apps.leads.models import LeadStatus
+
+    migration = importlib.import_module('apps.leads.migrations.0009_unsubscribed_leads')
+    gone = LeadFactory(email='a@gone.co.uk', do_not_contact=True, do_not_contact_reason='Unsubscribed')
+    other = LeadFactory(email='b@ok.co.uk', do_not_contact=True, do_not_contact_reason='Asked by phone')
+    migration.unsubscribed(django_apps, None)
+    gone.refresh_from_db()
+    other.refresh_from_db()
+    assert gone.status.kind == LeadStatus.LOST and [label.name for label in gone.labels.all()] == ['Unsubscribed']
+    assert other.status.kind == LeadStatus.OPEN and not other.labels.exists()
