@@ -16,7 +16,7 @@ from apps.crm.gmail import GmailError
 from apps.crm.models import Company, Mailbox
 from apps.leads import imports
 from apps.leads.factories import LeadFactory, status
-from apps.leads.models import BlockedContact, LeadStatus
+from apps.leads.models import BlockedContact, Lead, LeadStatus
 
 pytestmark = pytest.mark.django_db
 LONDON = ZoneInfo('Europe/London')
@@ -389,3 +389,45 @@ class TestUnsubscribe:
         outbox.sync_mailbox(mailbox, gmail)
         lead.refresh_from_db()
         assert not lead.do_not_contact and not ClientMessage.objects.filter(gmail_id__in=['u2', 'u3']).exists()
+
+
+class TestSendNow:
+    """Send now: at once, outside the window and the gap, counted in the daily limit."""
+
+    def test_draft_goes_out_outside_the_window(self, gmail, mailbox, lead, admin, monkeypatch):
+        statuses_with_triggers()
+        monkeypatch.setattr(outbox, 'in_window', lambda company, now=None: False)
+        draft = outbox.create_draft(lead, subject='Your Facebook', body='Hello')
+        outbox.send_draft_now(draft, user=admin)
+        draft.refresh_from_db()
+        lead.refresh_from_db()
+        assert draft.state == ClientMessage.SENT and draft.author == admin and draft.queued_at
+        assert len(gmail.sent) == 1 and lead.status.name == 'Contacted'
+        assert outbox.sent_today(mailbox, Company.load()) == 1
+
+    def test_queued_email_and_over_the_daily_limit(self, gmail, mailbox, lead, admin):
+        Company.objects.filter(pk=Company.load().pk).update(daily_send_limit=0)
+        queued = outbox.queue(outbox.create_draft(lead, subject='a', body='b'), user=admin)
+        outbox.send_draft_now(queued, user=admin)
+        queued.refresh_from_db()
+        assert queued.state == ClientMessage.SENT and len(gmail.sent) == 1
+
+    def test_refused_for_do_not_contact_and_once_sent(self, gmail, mailbox, lead, admin):
+        draft = outbox.create_draft(lead, subject='a', body='b')
+        outbox.send_draft_now(draft, user=admin)
+        with pytest.raises(ValidationError):
+            outbox.send_draft_now(draft, user=admin)
+        other = LeadFactory(email='x@y.co.uk')
+        blocked = outbox.create_draft(other, subject='a', body='b')
+        Lead.objects.filter(pk=other.pk).update(do_not_contact=True)
+        with pytest.raises(ValidationError, match='Do not contact'):
+            outbox.send_draft_now(blocked, user=admin)
+        assert len(gmail.sent) == 1
+
+    def test_gmail_failure_is_kept(self, gmail, mailbox, lead, admin):
+        gmail.fail = 'Gmail answered 403: nope'
+        draft = outbox.create_draft(lead, subject='a', body='b')
+        with pytest.raises(ValidationError, match='403'):
+            outbox.send_draft_now(draft, user=admin)
+        draft.refresh_from_db()
+        assert draft.state == ClientMessage.FAILED and '403' in draft.error

@@ -41,7 +41,7 @@ HTTP errors: 401 without a valid token (refresh it), 403 when the person's prese
 - On an existing lead: empty fields are filled in, labels are added, the status never changes, and About is never overwritten: a different `about` is added as a note (once).
 - `skipped` is set and nothing changes when the address or domain is on Settings > Do not contact (`"blocked"`), the lead is marked Do not contact (`"do_not_contact"`), or the company is already a client (`"existing_client"`). Treat it as final.
 - New leads start in the status chosen under Settings > Lead statuses > Automatically, else the first Open status. Unknown labels and sources are created.
-- **First email, from a template:** `template` is the key of an email template from Settings > Email templates, with `variables` (an object of texts) for the template's own variables, like `finding` and `review_ps`. `company` (the lead's name without Ltd/Limited), `first_name`, `contact_name` and `website` come from the lead. The CRM writes the draft; the team reviews it on the lead page and queues it. Nothing is ever sent by an agent. When a variable used outside a `{{#name}}…{{/name}}` block has no value, no draft is made: the answer has `missing_variables` and the lead gets a note. An unknown or inactive key is refused with the list of active keys.
+- **First email, from a template:** `template` is the key of an email template from Settings > Email templates, with `variables` (an object of texts) for the template's own variables, like `finding` and `review_ps`. `company` (the lead's name without Ltd/Limited), `first_name`, `contact_name` and `website` come from the lead. The CRM writes the draft; the team reviews it on the lead page and queues it. An agent sends only with `send_lead_draft`, which needs the separate `leads:send` permission (ticked by default on the consent page; connections made before 0.55.0 have it). When a variable used outside a `{{#name}}…{{/name}}` block has no value, no draft is made: the answer has `missing_variables` and the lead gets a note. An unknown or inactive key is refused with the list of active keys.
 - **Or a ready text:** `draft_subject` + `draft_body` (plain text, no signature). Send either a template or a ready text, not both.
 - A draft is made only when the lead has an email and nothing was written to it before (no draft, queued, sent or skipped email); otherwise `draft_id` is null.
 
@@ -57,6 +57,7 @@ HTTP errors: 401 without a valid token (refresh it), 403 when the person's prese
 | `add_lead_note` | leads:write | `lead`, `text` |
 | `mark_do_not_contact` | leads:write | `lead`, `reason` → flags the lead and puts its email on the do-not-contact list |
 | `save_lead_draft` | leads:write | `lead` + `template` and `variables`, or `subject` and `body` → writes or replaces the lead's draft. Never sends |
+| `send_lead_draft` | leads:write + leads:send | `lead`, `when` (`queue`: into the send queue, goes out in the sending window one by one; `now`: at once, also when already queued) → `{lead, state, result, subject, to, url}`. Refused for Do not contact |
 | `list_email_templates` | leads:read | → active templates: `key`, `name`, `subject`, `body`, `variables` |
 
 Not available: deletes, estimated value/estimates, sending email.

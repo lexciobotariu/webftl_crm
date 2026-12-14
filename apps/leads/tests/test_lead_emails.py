@@ -59,16 +59,31 @@ class TestLeadPage:
         first, second = LeadFactory(), LeadFactory()
         draft = _draft(first)
         _draft(second)
-        response = signed_in.post(reverse('lead_email_action', args=[first.pk, draft.pk, 'first']), {'subject': 'Edited'})
+        response = signed_in.post(reverse('lead_email_action', args=[first.pk, draft.pk, 'queue']), {'subject': 'Edited'})
         assert response.status_code in (200, 204, 302)
         target = response.get('HX-Location') or response.get('HX-Redirect') or response.get('Location')
         assert target == reverse('lead_email_open', args=[first.pk, draft.pk])
         page = signed_in.get(target).content.decode()
-        assert 'id="lead-email"' in page and 'Back to draft' in page
+        assert 'id="lead-email"' in page and 'Back to draft' in page and 'Send now' in page
         assert f'data-review-next="{reverse("lead_detail", args=[second.pk])}"' in page
         assert json.loads(response['HX-Trigger'])['infoToast']['message'].startswith('Queued')
         draft.refresh_from_db()
-        assert draft.state == ClientMessage.QUEUED and draft.send_first and draft.subject == 'Edited'
+        assert draft.state == ClientMessage.QUEUED and draft.subject == 'Edited'
+
+    def test_send_now_sends_at_once_and_stays(self, signed_in, mailbox, monkeypatch):
+        from apps.crm.tests.test_outbox import FakeGmail
+
+        gmail = FakeGmail()
+        monkeypatch.setattr(outbox, 'Gmail', lambda mailbox=None: gmail)
+        lead = LeadFactory(email='info@roof.co.uk')
+        draft = _draft(lead)
+        page = signed_in.get(reverse('lead_email_open', args=[lead.pk, draft.pk])).content.decode()
+        assert 'Send now' in page and 'Send first' not in page
+        response = signed_in.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'now']), {'subject': 'Today'})
+        assert response['HX-Redirect'] == reverse('lead_email_open', args=[lead.pk, draft.pk])
+        assert json.loads(response['HX-Trigger'])['infoToast']['message'] == 'Sent to info@roof.co.uk.'
+        draft.refresh_from_db()
+        assert draft.state == ClientMessage.SENT and draft.subject == 'Today' and len(gmail.sent) == 1
 
     def test_do_not_contact_skips_and_flags(self, signed_in, mailbox):
         lead = LeadFactory(email='info@roof.co.uk')

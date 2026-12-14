@@ -47,6 +47,8 @@ PENDING_CLIENT_LIFETIME = timedelta(hours=24)
 FORBIDDEN_SCHEMES = ('javascript', 'data', 'file', 'vbscript', 'about', 'blob')
 
 MCP_PERMISSION = 'tasks_mcp'
+# Shown on the consent page but left unticked (none for now: Lex wants sending ticked).
+OPT_IN_SCOPES = ()
 
 
 def can_use_mcp(user):
@@ -240,7 +242,7 @@ class ConsentView(AuthorizationView):
             # Shown again after a refused POST: the scopes travel in the form.
             requested = (form.data.get('scope') or '').split()
         context['scope_choices'] = [
-            {'name': name, 'description': description}
+            {'name': name, 'description': description, 'ticked': name not in OPT_IN_SCOPES}
             for name, description in settings.OAUTH2_PROVIDER['SCOPES'].items()
             if name in requested
         ]

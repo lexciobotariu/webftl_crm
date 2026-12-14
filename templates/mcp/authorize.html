@@ -23,7 +23,7 @@
                     <legend class="text-[11px] uppercase tracking-[0.18em] text-zinc-500 mb-2">It may</legend>
                     {% for scope in scope_choices %}
                     <label class="flex items-start gap-2">
-                        <input type="checkbox" name="scope_choice" value="{{ scope.name }}" checked
+                        <input type="checkbox" name="scope_choice" value="{{ scope.name }}" {% if scope.ticked %}checked{% endif %}
                                class="mt-0.5 w-4 h-4 shrink-0 bg-elevated border-border-subtle rounded text-zinc-200 focus:ring-border-strong">
                         <span class="text-sm text-zinc-300">{{ scope.description }}</span>
                     </label>

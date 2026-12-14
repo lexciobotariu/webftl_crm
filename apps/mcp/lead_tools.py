@@ -1,8 +1,9 @@
-"""MCP tools for leads: find, read, add, change, move, note, and mark do-not-contact.
+"""MCP tools for leads: find, read, add, change, move, note, mark do-not-contact, send the draft.
 
 Same rules as the task tools: the person's own permissions (the Leads
 module), no deletes, nothing about money (a lead's estimated value and its
-estimates stay out), and nothing is ever sent to the lead from here.
+estimates stay out). Emails go to a lead only through send_lead_draft, which
+needs its own scope (leads:send) that the person ticks on the consent page.
 """
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
@@ -20,6 +21,7 @@ from .tools import Param, Tool, ToolError
 
 LEADS_READ = 'leads:read'
 LEADS_WRITE = 'leads:write'
+LEADS_SEND = 'leads:send'
 LIST_LIMIT = 100
 
 
@@ -223,6 +225,29 @@ def save_lead_draft(request, user, lead, subject=None, body=None, template=None,
     return {'lead': lead.pk, 'draft': _draft(lead), 'url': _url(request, lead)}
 
 
+def send_lead_draft(request, user, lead, when):
+    lead = _lead(user, lead)
+    message = lead.messages.filter(state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED)).order_by(
+        'state', '-pk',  # 'draft' sorts before 'queued'
+    ).first()
+    if message is None:
+        raise ToolError('The lead has no draft. Write one with save_lead_draft first.')
+    try:
+        if when == 'now':
+            outbox.send_draft_now(message, user=user)
+            done = f'Sent to {message.recipients}.'
+        elif message.state == ClientMessage.QUEUED:
+            done = 'It is in the queue already.'
+        else:
+            outbox.queue(message, user=user)
+            done = 'Queued: it goes out in the sending window, one email at a time.'
+    except ValidationError as error:
+        raise ToolError(error.messages[0]) from None
+    message.refresh_from_db()
+    return {'lead': lead.pk, 'state': message.state, 'result': done, 'subject': message.subject,
+            'to': message.recipients, 'url': _url(request, lead)}
+
+
 def _via(request):
     return current_name() or 'an app'
 
@@ -297,7 +322,7 @@ LEAD_TOOLS = [
             'source': Param('string', 'Where it came from, like "Social audit".'),
             'labels': Param('string[]', 'Label names, like ["Tier 1"].'),
             'template': Param('string', 'Key of the email template for the first email (list_email_templates), '
-                              'kept as a draft for the team to review. Never sent from here.'),
+                              'kept as a draft for the team to review. Not sent by create_lead.'),
             'variables': Param('object', 'Values for the template\'s own variables, like {"finding": "..."}. '
                                'company, first_name and website come from the lead.'),
             'draft_subject': Param('string', 'Instead of a template: subject of the first email, kept as a draft.'),
@@ -322,7 +347,7 @@ LEAD_TOOLS = [
         'save_lead_draft', 'Write the email draft for a lead',
         'Write or replace the email draft of a lead, from an email template (template + variables) or as '
         'your own subject and body. It is only a draft: the team reviews it in the app and decides to send it. '
-        'Nothing is ever sent from here.',
+        'It is not sent until someone sends it in the app or send_lead_draft is called.',
         (LEADS_WRITE,), save_lead_draft, idempotent=True,
         params={
             'lead': LEAD,
@@ -330,6 +355,18 @@ LEAD_TOOLS = [
             'variables': Param('object', 'Values for the template\'s variables, like {"finding": "..."}.'),
             'subject': Param('string', 'Without a template: the subject line.'),
             'body': Param('string', 'Without a template: the message, plain text, without signature.'),
+        },
+    ),
+    Tool(
+        'send_lead_draft', 'Queue or send the email draft of a lead',
+        'Send the lead\'s email draft (save_lead_draft writes it). when="queue" puts it in the send queue: it '
+        'goes out in the sending window set in the app, one email at a time with a pause between them. '
+        'when="now" sends it at once, also when it is queued already; use it only when the person asks or the '
+        'lead is waiting for it. Sending cannot be undone. Leads marked do not contact are refused.',
+        (LEADS_WRITE, LEADS_SEND), send_lead_draft,
+        params={
+            'lead': LEAD,
+            'when': Param('string', '"queue" or "now".', required=True, enum=('queue', 'now')),
         },
     ),
     Tool(

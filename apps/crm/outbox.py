@@ -222,6 +222,36 @@ def send_now(message, gmail=None):
     return message
 
 
+def send_draft_now(message, *, user):
+    """Send a draft or a queued email at once, outside the queue, the window and the gap.
+
+    It counts towards the mailbox's daily limit (so the queue sends fewer that day)
+    but goes out even when the limit is reached. Do not contact still applies.
+    """
+    with transaction.atomic():
+        locked = ClientMessage.objects.select_for_update().filter(
+            pk=message.pk, state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED),
+        ).first()
+        if locked is None:
+            raise ValidationError('It has gone out already, or it is no longer a draft.')
+        _check_sendable(locked, locked.lead)
+        locked.author = locked.author or user
+        locked.mailbox = locked.mailbox or lead_mailbox(locked.lead)
+        locked.queued_at = locked.queued_at or timezone.now()
+        locked.state = ClientMessage.QUEUED
+        locked.save(update_fields=['author', 'mailbox', 'queued_at', 'state', 'updated_at'])
+        # Sent while the row is locked, so the queue runner cannot send it too.
+        try:
+            send_now(locked)
+            return locked
+        except GmailError as error:
+            failure = str(error)
+    locked.state = ClientMessage.FAILED
+    locked.error = failure
+    locked.save(update_fields=['state', 'error', 'updated_at'])
+    raise ValidationError(f'Gmail did not take it: {failure}')
+
+
 def reply(lead, *, user, body, subject=''):
     """Answer at once, in the lead's thread (not through the queue)."""
     previous = _thread_of(lead)

@@ -33,7 +33,7 @@ class TestDiscovery:
             data = client.get(path).json()
             assert data['resource'] == 'http://testserver/mcp'
             assert data['authorization_servers'] == ['http://testserver']
-            assert set(data['scopes_supported']) == {'tasks:read', 'tasks:write', 'time', 'leads:read', 'leads:write'}
+            assert set(data['scopes_supported']) == {'tasks:read', 'tasks:write', 'time', 'leads:read', 'leads:write', 'leads:send'}
 
     def test_authorization_server_metadata(self, client):
         data = client.get('/.well-known/oauth-authorization-server').json()
@@ -285,6 +285,16 @@ class TestConsentAndTokens:
         assert response.status_code == 200
         assert b'Tick at least one thing it may do' in response.content
         assert len(response.context['scope_choices']) == 3
+
+    def test_sending_is_a_separate_ticked_choice(self, client, member):
+        app = make_application(name='Social audit')
+        _verifier, challenge = pkce()
+        client.force_login(member)
+        page = client.get('/oauth/authorize/', authorize_params(
+            app.client_id, challenge, scope='leads:read leads:write leads:send',
+        ))
+        ticked = {choice['name']: choice['ticked'] for choice in page.context['scope_choices']}
+        assert ticked == {'leads:read': True, 'leads:write': True, 'leads:send': True}
 
     def test_leads_only_connection(self, client, member):
         """An app allowed only Leads (an audit script) sees the lead tools and nothing of tasks."""
