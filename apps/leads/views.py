@@ -481,7 +481,7 @@ def lead_email_template(request, pk, message_pk):
 @require_permission('access_leads')
 @require_POST
 def lead_email_action(request, pk, message_pk, action):
-    """Queue, Send now, Skip, Do not contact, or take a queued email back to draft."""
+    """Queue, Queue first, Send now, Skip, Do not contact, or take a queued email back to draft."""
     from apps.crm import outbox
 
     lead = _lead_or_404(request.user, pk)
@@ -493,6 +493,9 @@ def lead_email_action(request, pk, message_pk, action):
         if action == 'queue':
             outbox.queue(message, user=request.user)
             note = 'Queued.'
+        elif action == 'first':
+            outbox.queue(message, user=request.user, first=True)
+            note = 'Queued first: it goes out before the rest of the queue.'
         elif action == 'now':
             outbox.send_draft_now(message, user=request.user)
             note = f'Sent to {message.recipients}.'

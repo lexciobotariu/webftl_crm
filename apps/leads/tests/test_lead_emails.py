@@ -70,6 +70,23 @@ class TestLeadPage:
         draft.refresh_from_db()
         assert draft.state == ClientMessage.QUEUED and draft.subject == 'Edited'
 
+    def test_queue_first_and_move_to_front(self, signed_in, mailbox):
+        lead = LeadFactory(email='info@roof.co.uk')
+        draft = _draft(lead)
+        page = signed_in.get(reverse('lead_email_open', args=[lead.pk, draft.pk])).content.decode()
+        assert 'Queue first' in page
+        response = signed_in.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'first']))
+        assert json.loads(response['HX-Trigger'])['infoToast']['message'].startswith('Queued first')
+        draft.refresh_from_db()
+        assert draft.state == ClientMessage.QUEUED and draft.send_first
+        other = _draft(LeadFactory(email='x@y.co.uk'))
+        outbox.queue(other, user=None)
+        page = signed_in.get(reverse('lead_email_open', args=[other.lead.pk, other.pk])).content.decode()
+        assert 'Move to front' in page
+        signed_in.post(reverse('lead_email_action', args=[other.lead.pk, other.pk, 'first']))
+        other.refresh_from_db()
+        assert other.send_first
+
     def test_send_now_sends_at_once_and_stays(self, signed_in, mailbox, monkeypatch):
         from apps.crm.tests.test_outbox import FakeGmail
 

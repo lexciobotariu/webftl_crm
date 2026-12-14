@@ -236,6 +236,9 @@ def send_lead_draft(request, user, lead, when):
         if when == 'now':
             outbox.send_draft_now(message, user=user)
             done = f'Sent to {message.recipients}.'
+        elif when == 'first':
+            outbox.queue(message, user=user, first=True)
+            done = 'Queued first: it goes out before the rest of the queue, in the next sending window.'
         elif message.state == ClientMessage.QUEUED:
             done = 'It is in the queue already.'
         else:
@@ -361,12 +364,13 @@ LEAD_TOOLS = [
         'send_lead_draft', 'Queue or send the email draft of a lead',
         'Send the lead\'s email draft (save_lead_draft writes it). when="queue" puts it in the send queue: it '
         'goes out in the sending window set in the app, one email at a time with a pause between them. '
+        'when="first" puts it (or moves it) at the front of the queue, for someone waiting for an answer. '
         'when="now" sends it at once, also when it is queued already; use it only when the person asks or the '
         'lead is waiting for it. Sending cannot be undone. Leads marked do not contact are refused.',
         (LEADS_WRITE, LEADS_SEND), send_lead_draft,
         params={
             'lead': LEAD,
-            'when': Param('string', '"queue" or "now".', required=True, enum=('queue', 'now')),
+            'when': Param('string', '"queue", "first" or "now".', required=True, enum=('queue', 'first', 'now')),
         },
     ),
     Tool(

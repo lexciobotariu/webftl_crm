@@ -125,7 +125,14 @@ def _check_sendable(message, lead):
 
 
 def queue(message, *, user, first=False):
-    """Put a draft in the send queue (``first``: at the front)."""
+    """Put a draft in the send queue (``first``: at the front, so it goes out first in the next window).
+
+    A queued email with ``first`` moves to the front.
+    """
+    if first and message.state == ClientMessage.QUEUED:
+        message.send_first = True
+        message.save(update_fields=['send_first', 'updated_at'])
+        return message
     if message.state != ClientMessage.DRAFT:
         raise ValidationError('Only a draft can be queued.')
     _check_sendable(message, message.lead)

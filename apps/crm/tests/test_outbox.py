@@ -416,6 +416,17 @@ class TestUnsubscribe:
         assert not lead.do_not_contact and not ClientMessage.objects.filter(gmail_id__in=['u2', 'u3']).exists()
 
 
+class TestQueueFirst:
+    def test_a_queued_email_moves_to_the_front(self, gmail, lead, mailbox, admin):
+        earlier = outbox.queue(outbox.create_draft(LeadFactory(email='a@b.co.uk'), subject='a', body='b'), user=admin)
+        waiting = outbox.queue(outbox.create_draft(lead, subject='Re: hi', body='Sure'), user=admin)
+        outbox.queue(waiting, user=admin, first=True)
+        assert outbox.send_queue(TUESDAY_10) == 1
+        waiting.refresh_from_db()
+        earlier.refresh_from_db()
+        assert waiting.state == ClientMessage.SENT and earlier.state == ClientMessage.QUEUED
+
+
 class TestSendNow:
     """Send now: at once, outside the window and the gap, counted in the daily limit."""
 
