@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.55.1] - 2026-12-14
 
-No migrations, no new dependencies, nothing to set in Dokploy.
+One data migration (leads 0008: leads whose email already bounced get the treatment below). No new dependencies, nothing to set in Dokploy.
+
+### Changed
+- A bounce now closes the lead: it gets the label **Bounced** (red, created when missing), is marked Do not contact ("Email bounced"), moves to Lost with the reason "Email bounced" while it is open, and its draft or queued email is skipped. Before, only the address was blocked.
 
 ### Fixed
 - Bounces no longer count as unread replies: not in the Leads badge in the sidebar, the "Unread replies" filter, the "n new" badge on a lead or the bold rows of its emails. Auto replies were already left out of the sidebar and now are everywhere.

@@ -492,12 +492,41 @@ def _record(mailbox, gmail, data, known):
             anchor_sent.save(update_fields=['state', 'error', 'updated_at'])
             for _name, address in getaddresses([anchor_sent.recipients]):
                 block(address, reason='Bounced')
+        if lead is not None:
+            _bounced(lead)
     elif message.state == ClientMessage.RECEIVED and not message.is_auto_reply and lead is not None:
         if _is_unsubscribe(subject):
             _unsubscribe(lead)
         else:
             lead.move_on(LeadStatus.REPLIED)
     return message
+
+
+BOUNCED_LABEL = 'Bounced'
+BOUNCED_COLOR = '#ef4444'
+BOUNCED_REASON = 'Email bounced'
+
+
+def _bounced(lead):
+    """The lead's email does not get through: label Bounced, Do not contact, and Lost while it is open."""
+    from apps.leads.imports import mark_do_not_contact
+    from apps.leads.models import LeadLabel, LeadStatus
+
+    label = LeadLabel.objects.filter(name__iexact=BOUNCED_LABEL).first() or LeadLabel.objects.create(
+        name=BOUNCED_LABEL, color=BOUNCED_COLOR, position=LeadLabel.objects.count(),
+    )
+    lead.labels.add(label)
+    if not lead.do_not_contact:
+        mark_do_not_contact(lead, reason=BOUNCED_REASON)
+    lost = LeadStatus.first_of(LeadStatus.LOST)
+    if lost is not None and lead.status.is_open and not lead.is_converted:
+        lead.status = lost
+        lead.lost_reason = lead.lost_reason or BOUNCED_REASON
+        lead.save(update_fields=['status', 'lost_reason', 'updated_at'])
+    for draft in lead.messages.filter(state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED)):
+        draft.state = ClientMessage.SKIPPED
+        draft.error = 'Skipped: an earlier email bounced.'
+        draft.save(update_fields=['state', 'error', 'updated_at'])
 
 
 def _is_unsubscribe(subject):

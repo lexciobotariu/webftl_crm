@@ -177,3 +177,23 @@ def test_existing_tokens_get_the_send_scope(admin):
     migration.add_send_scope(django_apps, None)
     writer, reader = (token.scope.split() for token in AccessToken.objects.order_by('pk'))
     assert 'leads:send' in writer and 'leads:send' not in reader
+
+
+def test_bounced_leads_are_backfilled(admin):
+    import importlib
+
+    from django.apps import apps as django_apps
+
+    from apps.clients.models import ClientMessage
+    from apps.leads.models import LeadStatus
+
+    migration = importlib.import_module('apps.leads.migrations.0008_bounced_leads')
+    bounced, fine = LeadFactory(email='a@gone.co.uk'), LeadFactory(email='b@ok.co.uk')
+    ClientMessage.objects.create(lead=bounced, kind=ClientMessage.EMAIL, state=ClientMessage.RECEIVED,
+                                 subject='Undelivered Mail', body='x', is_bounce=True)
+    migration.bounced(django_apps, None)
+    bounced.refresh_from_db()
+    fine.refresh_from_db()
+    assert bounced.do_not_contact and bounced.status.kind == LeadStatus.LOST
+    assert [label.name for label in bounced.labels.all()] == ['Bounced']
+    assert not fine.do_not_contact and fine.status.kind == LeadStatus.OPEN

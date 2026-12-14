@@ -239,6 +239,9 @@ class TestSync:
         sent.refresh_from_db()
         assert sent.state == ClientMessage.FAILED
         assert imports.blocked_entry('info@roof.co.uk', 'roof.co.uk') is not None
+        lead.refresh_from_db()
+        assert lead.do_not_contact and lead.status.kind == LeadStatus.LOST and lead.lost_reason == 'Email bounced'
+        assert list(lead.labels.values_list('name', flat=True)) == ['Bounced']
 
     def test_bounce_from_a_security_gateway_by_its_subject(self, gmail, sent, lead, mailbox):
         gmail.history_items = [{'id': 'b2', 'threadId': 't1'}]
@@ -247,7 +250,7 @@ class TestSync:
         outbox.sync_mailbox(mailbox)
         assert ClientMessage.objects.get(gmail_id='b2').is_bounce
         lead.refresh_from_db()
-        assert lead.status.name == 'Contacted'
+        assert lead.status.kind == LeadStatus.LOST and lead.do_not_contact
 
     def test_answer_from_gmail_itself_is_logged_as_sent(self, gmail, sent, lead, mailbox):
         gmail.history_items = [{'id': 'o1', 'threadId': 't1'}]
