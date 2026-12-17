@@ -166,6 +166,18 @@ class TestSendTool:
         assert sent['state'] == 'sent' and sent['to'] == 'info@roof.co.uk' and len(gmail.sent) == 1
         assert 'no draft' in refused(mcp.call('send_lead_draft', lead=lead.pk, when='now')).lower()
 
+    def test_get_lead_shows_text_and_sender_of_our_emails(self, client, admin, gmail):
+        mcp = McpClient(client, make_token(admin, scope=LEADS + ' leads:send'))
+        lead = LeadFactory(email='info@roof.co.uk')
+        ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Hi', body='Hello there'))
+        ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue'))
+        queued = ok(mcp.call('get_lead', lead=lead.pk))['emails'][0]
+        assert queued['direction'] == 'out' and queued['state'] == 'queued'
+        assert queued['text'] == 'Hello there' and queued['from'] == 'contact@webftl.com'
+        ok(mcp.call('send_lead_draft', lead=lead.pk, when='now'))
+        sent = ok(mcp.call('get_lead', lead=lead.pk))['emails'][0]
+        assert sent['state'] == 'sent' and sent['text'] == 'Hello there' and sent['from'] == 'contact@webftl.com'
+
 
 def test_existing_tokens_get_the_send_scope(admin):
     import importlib

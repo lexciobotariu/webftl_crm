@@ -79,6 +79,16 @@ def _draft(lead):
     }
 
 
+def _email_from(message):
+    """Who wrote the email: the sender for replies, our mailbox for emails we sent or queued."""
+    if message.sender:
+        return message.sender
+    if message.is_received:
+        return None
+    mailbox = message.mailbox or (outbox.lead_mailbox(message.lead) if message.lead_id else None)
+    return mailbox.email if mailbox else None
+
+
 def lead_details(request, lead):
     data = lead_summary(request, lead)
     data.update({
@@ -103,11 +113,12 @@ def lead_details(request, lead):
                 'state': message.state or 'sent',
                 'subject': message.subject,
                 'to': message.recipients,
-                'from': message.sender or None,
-                'text': message.body[:2000] if message.is_received else None,
+                'from': _email_from(message),
+                'text': message.body[:2000] or None,
                 'failed': message.failed,
             }
-            for message in lead.messages.filter(kind='email').exclude(state=ClientMessage.DRAFT)[:10]
+            for message in lead.messages.filter(kind='email').exclude(state=ClientMessage.DRAFT)
+            .select_related('mailbox')[:10]
         ],
         'created_at': timezone.localtime(lead.created_at).isoformat(timespec='minutes'),
     })
