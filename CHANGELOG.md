@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.57.1] - 2026-12-17
+
+No migrations, no new dependencies, nothing to set in Dokploy.
+
+### Fixed
+- MCP `get_lead`: emails we sent or queued (`direction: "out"`) now carry `text` (the body, up to 2,000 characters) and `from` (the mailbox they go out from). Before, both were null for outgoing emails.
+
 ## [0.57.0] - 2026-12-17
 
 No migrations, no new dependencies, nothing to set in Dokploy. Once after deploy, to bring in older emails: `python manage.py import_lead_emails` (90 days; `--days 30` for less).
