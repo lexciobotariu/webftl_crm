@@ -454,8 +454,11 @@ def _is_auto_reply(payload, subject):
     )
 
 
-def _record(mailbox, gmail, data, known):
-    """Store one new Gmail message of a CRM thread. Returns the ClientMessage or None."""
+def _record(mailbox, gmail, data, known, backfill=False):
+    """Store one new Gmail message to or from a lead. Returns the ClientMessage or None.
+
+    ``backfill``: an older message brought in once; a reply is stored as read.
+    """
     from apps.leads.imports import block
     from apps.leads.models import LeadStatus
 
@@ -484,6 +487,8 @@ def _record(mailbox, gmail, data, known):
         message.is_auto_reply = (
             not message.is_bounce and not _is_unsubscribe(subject) and _is_auto_reply(payload, subject)
         )
+        if backfill:
+            message.read_at = timezone.now()
     message.save()
     ClientMessage.objects.filter(pk=message.pk).update(created_at=received_at)
     try:
@@ -509,7 +514,40 @@ def _record(mailbox, gmail, data, known):
             _unsubscribe(lead)
         else:
             lead.move_on(LeadStatus.REPLIED)
+    elif message.state == ClientMessage.SENT and lead is not None:
+        lead.move_on(LeadStatus.SENT)  # written in Gmail itself
     return message
+
+
+# --- Any email with a lead, not only in the CRM's threads ---------------------------
+
+SKIPPED_LABELS = {'DRAFT', 'SPAM', 'TRASH'}
+
+
+class LeadFinder:
+    """Finds the lead an email is with, by the lead's exact email address (From, To or Cc)."""
+
+    def __init__(self):
+        from apps.leads.models import Lead
+
+        self.own_addresses = {address.lower() for address in Mailbox.objects.values_list('email', flat=True)}
+        self.by_email = {}
+        for lead in Lead.objects.exclude(email='').select_related('status', 'client').order_by('pk'):
+            self.by_email.setdefault(lead.email.strip().lower(), lead)
+
+    def __bool__(self):
+        return bool(self.by_email)
+
+    def lead_for(self, headers):
+        for _name, address in getaddresses([headers.get('From', ''), headers.get('To', ''), headers.get('Cc', '')]):
+            address = address.lower()
+            if address and address not in self.own_addresses and address in self.by_email:
+                return self.by_email[address]
+        return None
+
+
+def _anchor(lead):
+    return SimpleNamespace(lead=lead, client=lead.client)
 
 
 BOUNCED = ('Bounced', '#ef4444', 'Email bounced', 'Skipped: an earlier email bounced.')
@@ -589,7 +627,10 @@ def sync_unsubscribes(mailbox, gmail):
 
 
 def sync_mailbox(mailbox, gmail=None):
-    """Read new mail in the threads the CRM started. Returns how many messages were stored."""
+    """Read new mail with leads: in the CRM's threads, and any other email from or to a lead.
+
+    Returns how many messages were stored.
+    """
     gmail = gmail or Gmail(mailbox)
     if not mailbox.history_id:
         mailbox.history_id = str(gmail.profile()['historyId'])
@@ -613,9 +654,23 @@ def sync_mailbox(mailbox, gmail=None):
             known.setdefault(anchor.gmail_thread_id, anchor)
     stored = 0
     seen = set(ClientMessage.objects.filter(gmail_id__in=[item['id'] for item in added]).values_list('gmail_id', flat=True))
+    finder = None
     for item in added:
-        if item['threadId'] not in known or item['id'] in seen:
+        if item['id'] in seen or SKIPPED_LABELS & set(item.get('labelIds') or ()):
             continue
+        if item['threadId'] not in known:
+            finder = finder if finder is not None else LeadFinder()
+            if not finder:
+                continue
+            try:
+                lead = finder.lead_for(gmail.headers(item['id']))
+            except GmailError as error:
+                if error.status == 404:
+                    continue
+                raise
+            if lead is None:
+                continue
+            known[item['threadId']] = _anchor(lead)
         seen.add(item['id'])
         try:
             data = gmail.message(item['id'])
@@ -630,6 +685,35 @@ def sync_mailbox(mailbox, gmail=None):
     mailbox.last_synced_at = timezone.now()
     mailbox.last_error = ''
     mailbox.save(update_fields=['history_id', 'last_synced_at', 'last_error'])
+    return stored
+
+
+def backfill(mailbox, *, days=90, gmail=None, leads=None):
+    """Bring in the older emails from and to each lead's address (once, by hand). Returns how many were stored."""
+    from apps.leads.models import Lead
+
+    gmail = gmail or Gmail(mailbox)
+    stored = 0
+    leads = leads if leads is not None else Lead.objects.exclude(email='').select_related('client').order_by('pk')
+    for lead in leads:
+        address = lead.email.strip().lower()
+        if not address:
+            continue
+        found = gmail.search(
+            f'{{from:{address} to:{address} cc:{address}}} newer_than:{days}d -in:drafts -in:spam -in:trash',
+        )
+        seen = set(ClientMessage.objects.filter(gmail_id__in=[item['id'] for item in found]).values_list('gmail_id', flat=True))
+        for item in reversed(found):  # oldest first
+            if item['id'] in seen:
+                continue
+            try:
+                data = gmail.message(item['id'])
+            except GmailError as error:
+                if error.status == 404:
+                    continue
+                raise
+            if _record(mailbox, gmail, data, {data['threadId']: _anchor(lead)}, backfill=True):
+                stored += 1
     return stored
 
 

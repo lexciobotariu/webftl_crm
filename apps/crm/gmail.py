@@ -163,5 +163,13 @@ class Gmail:
         """Messages matching a Gmail search (first page is enough here): ``[{id, threadId}]``."""
         return self.call('GET', '/messages', params={'q': query, 'maxResults': 100}).get('messages', [])
 
+    def headers(self, message_id):
+        """Only the From, To and Cc of a message (cheap), as ``{name: value}``."""
+        data = self.call('GET', f'/messages/{message_id}', params=[
+            ('format', 'metadata'), ('metadataHeaders', 'From'), ('metadataHeaders', 'To'), ('metadataHeaders', 'Cc'),
+        ])
+        headers = data.get('payload', {}).get('headers', [])
+        return {header['name']: header['value'] for header in headers}
+
     def message(self, message_id):
         return self.call('GET', f'/messages/{message_id}', params={'format': 'full'})

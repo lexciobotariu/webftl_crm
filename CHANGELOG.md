@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.57.0] - 2026-12-17
+
+No migrations, no new dependencies, nothing to set in Dokploy. Once after deploy, to bring in older emails: `python manage.py import_lead_emails` (90 days; `--days 30` for less).
+
+### Added
+- A lead's Emails tab shows every email with the lead's address, not only the CRM's own threads: a new email they send, and emails written to them in Gmail itself (in any thread). Matched by the lead's exact email address in From, To or Cc; other mail in the mailbox, drafts, spam and trash are left out. Replies move the lead like before; an email written to them in Gmail moves it as "first email sent".
+- `import_lead_emails` command: brings in the emails with each lead's address from the last 90 days (replies stored as read). Safe to run again.
+
 ## [0.56.0] - 2026-12-14
 
 No migrations, no new dependencies, nothing to set in Dokploy.
