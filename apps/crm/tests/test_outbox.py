@@ -55,6 +55,10 @@ class FakeGmail:
     def message(self, message_id):
         return self.messages[message_id]
 
+    def headers(self, message_id):
+        self.header_calls = getattr(self, 'header_calls', 0) + 1
+        return {h['name']: h['value'] for h in self.messages[message_id]['payload']['headers']}
+
 
 @pytest.fixture
 def gmail(monkeypatch):
@@ -210,6 +214,7 @@ class TestSync:
     def test_reply_is_stored_and_moves_the_lead(self, gmail, sent, lead, mailbox):
         gmail.history_items = [{'id': 'r1', 'threadId': 't1'}, {'id': 'x1', 'threadId': 'other'}]
         gmail.messages['r1'] = _gmail_message('r1', 't1', 'Bob <info@roof.co.uk>', 'Yes please.\n\nOn Tue Lex wrote:\n> Hello')
+        gmail.messages['x1'] = _gmail_message('x1', 'other', 'news@shop.com', 'Not about a lead')
         assert outbox.sync_mailbox(mailbox) == 1
         reply = ClientMessage.objects.get(gmail_id='r1')
         assert reply.state == ClientMessage.RECEIVED and reply.body == 'Yes please.' and reply.lead == lead
@@ -467,3 +472,52 @@ class TestSendNow:
             outbox.send_draft_now(draft, user=admin)
         draft.refresh_from_db()
         assert draft.state == ClientMessage.FAILED and '403' in draft.error
+
+
+class TestAnyEmailWithTheLead:
+    """Emails with a lead outside the CRM's threads: written in Gmail, or a new email from them."""
+
+    @pytest.fixture
+    def synced(self, mailbox):
+        statuses_with_triggers()
+        return mailbox
+
+    def test_new_email_from_the_lead_is_stored_and_moves_it(self, gmail, synced, lead):
+        gmail.history_items = [{'id': 'n1', 'threadId': 'fresh'}]
+        gmail.messages['n1'] = _gmail_message('n1', 'fresh', 'Bob <info@roof.co.uk>', 'Can you call me?', subject='Website')
+        outbox.sync_mailbox(synced)
+        message = ClientMessage.objects.get(gmail_id='n1')
+        assert message.lead == lead and message.state == ClientMessage.RECEIVED and message.read_at is None
+        lead.refresh_from_db()
+        assert lead.status.name == 'Proposal sent'  # the "they reply" status in these tests
+
+    def test_email_written_in_gmail_to_the_lead(self, gmail, synced, lead):
+        out = _gmail_message('o2', 'mine', 'contact@webftl.com', 'Hi Bob', subject='Quote', labels=['SENT'])
+        out['payload']['headers'][2] = {'name': 'To', 'value': 'info@roof.co.uk'}
+        gmail.history_items = [{'id': 'o2', 'threadId': 'mine', 'labelIds': ['SENT']}]
+        gmail.messages['o2'] = out
+        outbox.sync_mailbox(synced)
+        assert ClientMessage.objects.get(gmail_id='o2').state == ClientMessage.SENT
+        lead.refresh_from_db()
+        assert lead.status.name == 'Contacted'
+
+    def test_other_mail_colleagues_and_drafts_are_left_out(self, gmail, synced, lead):
+        gmail.history_items = [
+            {'id': 'x1', 'threadId': 'a'}, {'id': 'x2', 'threadId': 'b'},
+            {'id': 'x3', 'threadId': 'c', 'labelIds': ['DRAFT']},
+        ]
+        gmail.messages['x1'] = _gmail_message('x1', 'a', 'news@shop.com', 'Sale')
+        gmail.messages['x2'] = _gmail_message('x2', 'b', 'jane@roof.co.uk', 'Hello')  # same company, other address
+        gmail.messages['x3'] = _gmail_message('x3', 'c', 'contact@webftl.com', 'draft to info@roof.co.uk')
+        outbox.sync_mailbox(synced)
+        assert not ClientMessage.objects.filter(gmail_id__in=['x1', 'x2', 'x3']).exists()
+        assert gmail.header_calls == 2
+
+    def test_backfill_brings_older_emails_once_as_read(self, gmail, mailbox, lead):
+        gmail.search_items = [{'id': 'h2', 'threadId': 'old'}, {'id': 'h1', 'threadId': 'old'}]
+        gmail.messages['h1'] = _gmail_message('h1', 'old', 'contact@webftl.com', 'Hi', subject='Old', labels=['SENT'])
+        gmail.messages['h2'] = _gmail_message('h2', 'old', 'info@roof.co.uk', 'Thanks', subject='Re: Old')
+        assert outbox.backfill(mailbox, gmail=gmail) == 2
+        reply = ClientMessage.objects.get(gmail_id='h2')
+        assert reply.lead == lead and reply.read_at is not None
+        assert outbox.backfill(mailbox, gmail=gmail) == 0
