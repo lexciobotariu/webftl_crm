@@ -494,6 +494,16 @@ class TestAnyEmailWithTheLead:
         lead.refresh_from_db()
         assert lead.status.name == 'Proposal sent'  # the "they reply" status in these tests
 
+    def test_reply_saying_unsubscribe_marks_the_lead(self, gmail, synced, lead):
+        gmail.history_items = [{'id': 'n9', 'threadId': 'fresh'}]
+        gmail.messages['n9'] = _gmail_message(
+            'n9', 'fresh', 'Bob <info@roof.co.uk>', 'Unsubscribe\n\nOn Mon, Dec 15, 2026 Lex wrote:\n> Hi Bob',
+            subject='Re: Website',
+        )
+        outbox.sync_mailbox(synced)
+        lead.refresh_from_db()
+        assert lead.do_not_contact and lead.do_not_contact_reason == 'Unsubscribed'
+
     def test_email_written_in_gmail_to_the_lead(self, gmail, synced, lead):
         out = _gmail_message('o2', 'mine', 'contact@webftl.com', 'Hi Bob', subject='Quote', labels=['SENT'])
         out['payload']['headers'][2] = {'name': 'To', 'value': 'info@roof.co.uk'}
@@ -637,3 +647,12 @@ def test_migration_pins_leads_with_emails_and_frees_new_drafts(admin, mailbox):
     queued.refresh_from_db()
     assert talked.send_from == mailbox and old_draft.mailbox == mailbox
     assert fresh.send_from is None and queued.mailbox is None
+
+
+@pytest.mark.parametrize('body, unsubscribe', [
+    ('UNSUBSCRIBE', True), ('Unsubscribe.', True), ('unsubscribe\n\nSent from my iPhone', True),
+    ('stop', False), ('How do I unsubscribe from your newsletter, and what does it cost?', False),
+    ('unsubscribe\n' + 'x' * 200, False), ('', False),
+])
+def test_unsubscribe_reply(body, unsubscribe):
+    assert outbox._is_unsubscribe_reply(body) is unsubscribe
