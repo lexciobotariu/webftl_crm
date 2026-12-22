@@ -80,7 +80,7 @@ class TestDrafts:
         return EmailTemplate.objects.create(name='Inactive', key='inactive', subject='About {{company}}', body=BODY)
 
     def test_unedited_drafts_follow_the_template(self, admin, template):
-        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', is_default=True)
+        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', outreach=True)
         lead = LeadFactory(name='Roof Ltd', contact_name='Bob')
         other = LeadFactory(name='Pipe Ltd', contact_name='Ann')
         kept = outbox.create_draft_from_template(lead, template, variables={'finding': 'X.'})

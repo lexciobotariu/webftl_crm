@@ -24,6 +24,7 @@
         <label class="flex items-center gap-2 text-sm text-zinc-100 cursor-pointer">{{ form.is_active }}<span>Active</span></label>
         {% verbatim %}<div class="text-xs text-zinc-500 leading-relaxed border border-dashed border-border-subtle rounded-control p-3 space-y-1">
             <p><code class="text-zinc-300">{{company}}</code> the lead's name without Ltd/Limited · <code class="text-zinc-300">{{first_name}}</code> from Contact person · <code class="text-zinc-300">{{contact_name}}</code> · <code class="text-zinc-300">{{website}}</code></p>
+            <p><code class="text-zinc-300">{{signature}}</code> the signature of the mailbox it goes out from (Settings &gt; Mailboxes), filled when it is sent.</p>
             <p>Any other <code class="text-zinc-300">{{name}}</code> comes from the app that imports the lead, like <code class="text-zinc-300">{{finding}}</code>.</p>
             <p><code class="text-zinc-300">&#123;&#123;#review_ps}}…&#123;&#123;/review_ps}}</code> is shown only when review_ps has a value. A variable outside a block must have one, or no draft is made.</p>
             <p><code class="text-zinc-300">{Hi|Hello|Hi there}</code> picks one wording per lead (the same each time for that lead).</p>

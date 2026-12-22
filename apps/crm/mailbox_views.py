@@ -23,10 +23,23 @@ def _callback_url(request):
 
 
 def _mailboxes_page(request, error='', status=200):
+    from apps.clients.models import ClientMessage
+
+    company = Company.load()
+    mailboxes = list(Mailbox.objects.annotate(
+        queued=Count('messages', filter=Q(messages__state='queued'), distinct=True),
+        lead_count=Count('leads', distinct=True),
+    ))
+    pool = {box.pk for box in Mailbox.pool()}
+    for mailbox in mailboxes:
+        mailbox.in_pool = mailbox.pk in pool
+        mailbox.sent_today = outbox.sent_today(mailbox, company)
+        mailbox.today_limit = mailbox.limit(company)
+        mailbox.today_percent = min(100, round(100 * mailbox.sent_today / mailbox.today_limit)) if mailbox.today_limit else 100
     return _render(request, 'mailboxes.html', 'settings_mailboxes', {
-        'mailboxes': Mailbox.objects.annotate(
-            queued=Count('messages', filter=Q(messages__state='queued')),
-        ),
+        'mailboxes': mailboxes,
+        'company': company,
+        'shared_queue': ClientMessage.objects.filter(state='queued', mailbox__isnull=True, lead__send_from__isnull=True).count(),
         'configured': gmail.configured(),
         'callback_url': _callback_url(request),
         'mailbox_error': error,
@@ -70,7 +83,7 @@ def mailbox_callback(request):
         return _mailboxes_page(request, error=str(error), status=400)
     with transaction.atomic():
         mailbox = Mailbox.objects.filter(email__iexact=profile['emailAddress']).first() or Mailbox(
-            email=profile['emailAddress'].lower(), is_default=not Mailbox.objects.exists(),
+            email=profile['emailAddress'].lower(), outreach=not Mailbox.objects.exists(),
         )
         mailbox.refresh_token = tokens['refresh_token']
         mailbox.label_id = label_id
@@ -88,12 +101,12 @@ def mailbox_callback(request):
 def mailbox_edit(request, pk):
     mailbox = get_object_or_404(Mailbox, pk=pk)
     mailbox.display_name = request.POST.get('display_name', '').strip()[:100]
-    fields = ['display_name']
-    if request.POST.get('is_default'):
-        Mailbox.objects.exclude(pk=pk).update(is_default=False)
-        mailbox.is_default = True
-        fields.append('is_default')
-    mailbox.save(update_fields=fields)
+    mailbox.outreach = bool(request.POST.get('outreach'))
+    mailbox.signature = request.POST.get('signature', '').strip()[:2000]
+    for name, top in (('daily_limit', 500), ('gap_min', 120), ('gap_max', 120)):
+        raw = request.POST.get(name, '').strip()
+        setattr(mailbox, name, min(int(raw), top) if raw.isdigit() else None)
+    mailbox.save(update_fields=['display_name', 'outreach', 'signature', 'daily_limit', 'gap_min', 'gap_max'])
     _saved(request, f'{mailbox.email} saved.')
     return redirect('settings_mailboxes')
 
@@ -110,10 +123,8 @@ def mailbox_disconnect(request, pk):
         state=ClientMessage.DRAFT, send_first=False,
     )
     gmail.revoke(mailbox.refresh_token)
-    email, was_default = mailbox.email, mailbox.is_default
-    mailbox.delete()
-    if was_default:
-        Mailbox.objects.filter(pk=getattr(Mailbox.objects.order_by('pk').first(), 'pk', None)).update(is_default=True)
+    email = mailbox.email
+    mailbox.delete()  # its leads go back to the outreach pool (send_from is cleared)
     _saved(request, f'{email} disconnected.')
     return redirect('settings_mailboxes')
 

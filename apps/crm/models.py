@@ -258,7 +258,15 @@ class Mailbox(models.Model):
     refresh_token = EncryptedCharField(max_length=1024)
     label_id = models.CharField(max_length=100, blank=True)
     history_id = models.CharField(max_length=40, blank=True)
-    is_default = models.BooleanField(default=False)
+    # In the outreach pool: it takes the next email from the shared queue. Off: it only sends
+    # for the leads already on it (follow-ups and replies stay in their thread).
+    outreach = models.BooleanField(default=False)
+    # Empty: Settings > Sending decides (daily limit, gap in minutes).
+    daily_limit = models.PositiveIntegerField(null=True, blank=True)
+    gap_min = models.PositiveIntegerField(null=True, blank=True)
+    gap_max = models.PositiveIntegerField(null=True, blank=True)
+    # Put in an email where it says {{signature}}, when it goes out from here.
+    signature = models.TextField(blank=True)
     # When the queue may send the next email from here (the random gap after the last one).
     next_send_at = models.DateTimeField(null=True, blank=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
@@ -269,7 +277,7 @@ class Mailbox(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['-is_default', 'email']
+        ordering = ['-outreach', 'email']
         verbose_name_plural = 'mailboxes'
 
     def __str__(self):
@@ -282,9 +290,20 @@ class Mailbox(models.Model):
 
         return formataddr((self.display_name, self.email)) if self.display_name else self.email
 
+    def limit(self, company):
+        return company.daily_send_limit if self.daily_limit is None else self.daily_limit
+
+    def gap(self, company):
+        """``(low, high)`` minutes between two queued emails from here."""
+        low = company.send_gap_min if self.gap_min is None else self.gap_min
+        high = company.send_gap_max if self.gap_max is None else self.gap_max
+        return tuple(sorted((low, high)))
+
     @classmethod
-    def default(cls):
-        return cls.objects.order_by('-is_default', 'pk').first()
+    def pool(cls):
+        """The mailboxes the shared queue sends from: Outreach on, or the first one when none is."""
+        boxes = list(cls.objects.filter(outreach=True).order_by('pk'))
+        return boxes or list(cls.objects.order_by('pk')[:1])
 
 
 class EmailTemplate(models.Model):

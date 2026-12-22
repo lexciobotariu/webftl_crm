@@ -91,7 +91,7 @@ class TestDraftTools:
 
         saved = ok(leads_mcp.call('save_lead_draft', lead=created['lead_id'], subject='New', body='Text'))
         assert saved['draft'] == {
-            'id': created['draft_id'], 'subject': 'New', 'body': 'Text', 'to': 'info@roof.co.uk',
+            'id': created['draft_id'], 'subject': 'New', 'body': 'Text', 'to': 'info@roof.co.uk', 'from_mailbox': None,
             'template': None, 'variables': {},
         }
 
@@ -145,7 +145,7 @@ class TestSendTool:
         from apps.crm.models import Mailbox
         from apps.crm.tests.test_outbox import FakeGmail
 
-        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', is_default=True)
+        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', outreach=True)
         fake = FakeGmail()
         monkeypatch.setattr(outbox, 'Gmail', lambda mailbox=None: fake)
         return fake
@@ -173,10 +173,32 @@ class TestSendTool:
         ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue'))
         queued = ok(mcp.call('get_lead', lead=lead.pk))['emails'][0]
         assert queued['direction'] == 'out' and queued['state'] == 'queued'
-        assert queued['text'] == 'Hello there' and queued['from'] == 'contact@webftl.com'
+        # Queued for any outreach mailbox: which one is known when it goes.
+        assert queued['text'] == 'Hello there' and queued['from'] is None
         ok(mcp.call('send_lead_draft', lead=lead.pk, when='now'))
         sent = ok(mcp.call('get_lead', lead=lead.pk))['emails'][0]
         assert sent['state'] == 'sent' and sent['text'] == 'Hello there' and sent['from'] == 'contact@webftl.com'
+        assert sent['mailbox'] == 'contact@webftl.com'
+
+    def test_reply_draft_stays_on_the_mailbox_of_the_conversation(self, client, admin, gmail):
+        from apps.crm.models import Mailbox
+
+        video = Mailbox.objects.create(email='contact@videoftl.com', refresh_token='r', outreach=True)
+        mcp = McpClient(client, make_token(admin, scope=LEADS + ' leads:send'))
+        lead = LeadFactory(email='info@roof.co.uk')
+        ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Hi', body='Hello', from_mailbox='contact@videoftl.com'))
+        assert ok(mcp.call('get_lead', lead=lead.pk))['draft']['from_mailbox'] == 'contact@videoftl.com'
+        ok(mcp.call('send_lead_draft', lead=lead.pk, when='now'))
+        data = ok(mcp.call('get_lead', lead=lead.pk))
+        assert data['mailbox'] == 'contact@videoftl.com' and data['emails'][0]['mailbox'] == 'contact@videoftl.com'
+        ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Re: Hi', body='Thanks'))
+        assert ok(mcp.call('get_lead', lead=lead.pk))['draft']['from_mailbox'] == 'contact@videoftl.com'
+        error = refused(mcp.call('save_lead_draft', lead=lead.pk, subject='Re: Hi', body='x',
+                                 from_mailbox='contact@webftl.com'))
+        assert 'contact@videoftl.com' in error
+        assert 'No connected mailbox' in refused(mcp.call(
+            'save_lead_draft', lead=LeadFactory(email='a@b.co.uk').pk, subject='Hi', body='x', from_mailbox='x@y.z'))
+        assert video.leads.filter(pk=lead.pk).exists()
 
 
 def test_existing_tokens_get_the_send_scope(admin):

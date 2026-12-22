@@ -70,11 +70,13 @@ def lead_summary(request, lead):
 
 
 def _draft(lead):
-    draft = lead.messages.filter(state=ClientMessage.DRAFT).select_related('template').first()
+    draft = lead.messages.filter(state=ClientMessage.DRAFT).select_related('template', 'mailbox').first()
     if draft is None:
         return None
+    mailbox = draft.mailbox or outbox.lead_mailbox(lead)
     return {
         'id': draft.pk, 'subject': draft.subject, 'body': draft.body, 'to': draft.recipients,
+        'from_mailbox': mailbox.email if mailbox else None,
         'template': draft.template.key if draft.template else None, 'variables': draft.variables or {},
     }
 
@@ -85,8 +87,7 @@ def _email_from(message):
         return message.sender
     if message.is_received:
         return None
-    mailbox = message.mailbox or (outbox.lead_mailbox(message.lead) if message.lead_id else None)
-    return mailbox.email if mailbox else None
+    return message.mailbox.email if message.mailbox else None
 
 
 def lead_details(request, lead):
@@ -97,6 +98,8 @@ def lead_details(request, lead):
         'about': lead.description or None,
         'lost_reason': lead.lost_reason or None,
         'do_not_contact_reason': lead.do_not_contact_reason or None,
+        # Our mailbox the conversation is on; null: none yet, any outreach mailbox sends the first email.
+        'mailbox': getattr(outbox.lead_mailbox(lead), 'email', None),
         'notes': [
             {
                 'author': note.author.name if note.author else None,
@@ -114,6 +117,7 @@ def lead_details(request, lead):
                 'subject': message.subject,
                 'to': message.recipients,
                 'from': _email_from(message),
+                'mailbox': message.mailbox.email if message.mailbox else None,
                 'text': message.body[:2000] or None,
                 'failed': message.failed,
             }
@@ -205,8 +209,24 @@ def update_lead(request, user, lead, labels=None, **changes):
     return lead_details(request, lead)
 
 
-def save_lead_draft(request, user, lead, subject=None, body=None, template=None, variables=None):
+def _draft_mailbox(lead, address):
+    """The mailbox asked for, checked: a lead's emails all go from the mailbox its conversation is on."""
+    from apps.crm.models import Mailbox
+
+    mailbox = Mailbox.objects.filter(email__iexact=(address or '').strip()).first()
+    if mailbox is None:
+        names = ', '.join(Mailbox.objects.values_list('email', flat=True)) or 'none'
+        raise ToolError(f'No connected mailbox {address}. Connected: {names}.')
+    own = outbox.lead_mailbox(lead)
+    if own is not None and own.pk != mailbox.pk:
+        raise ToolError(f'This lead\'s conversation is on {own.email}; its emails go from there.')
+    return mailbox
+
+
+def save_lead_draft(request, user, lead, subject=None, body=None, template=None, variables=None,
+                    from_mailbox=None):
     lead = _lead(user, lead)
+    mailbox = _draft_mailbox(lead, from_mailbox) if from_mailbox else None
     if lead.do_not_contact:
         raise ToolError('This lead is marked Do not contact.')
     if not lead.email:
@@ -229,6 +249,8 @@ def save_lead_draft(request, user, lead, subject=None, body=None, template=None,
                 draft = outbox.create_draft(lead, subject=subject, body=body, user=user, via=_via(request))
             else:
                 outbox.update_draft(draft, subject=subject, body=body)
+        if mailbox is not None:
+            outbox.update_draft(draft, mailbox=mailbox)
     except templating.MissingVariables as error:
         raise ToolError(f'The template needs values for: {", ".join(error.names)}.') from None
     except ValidationError as error:
@@ -259,7 +281,8 @@ def send_lead_draft(request, user, lead, when):
         raise ToolError(error.messages[0]) from None
     message.refresh_from_db()
     return {'lead': lead.pk, 'state': message.state, 'result': done, 'subject': message.subject,
-            'to': message.recipients, 'url': _url(request, lead)}
+            'to': message.recipients, 'from_mailbox': message.mailbox.email if message.mailbox else None,
+            'url': _url(request, lead)}
 
 
 def _via(request):
@@ -318,7 +341,9 @@ LEAD_TOOLS = [
     Tool(
         'get_lead', 'Get a lead',
         'Everything about one lead: contact details, About, labels, status, latest notes, the email draft, '
-        'and the latest emails sent and replies received.',
+        'and the latest emails sent and replies received. mailbox is our address the conversation is on '
+        '(each email also says which of our mailboxes sent or received it); a reply always goes from it. '
+        'null means nothing was sent yet: the first email goes from any outreach mailbox.',
         (LEADS_READ,), get_lead, read_only=True, params={'lead': LEAD},
     ),
     Tool(
@@ -361,14 +386,20 @@ LEAD_TOOLS = [
         'save_lead_draft', 'Write the email draft for a lead',
         'Write or replace the email draft of a lead, from an email template (template + variables) or as '
         'your own subject and body. It is only a draft: the team reviews it in the app and decides to send it. '
-        'It is not sent until someone sends it in the app or send_lead_draft is called.',
+        'It is not sent until someone sends it in the app or send_lead_draft is called. '
+        'It goes from the mailbox the lead\'s conversation is on (get_lead mailbox), so a reply stays in the '
+        'same thread from the same address; a lead with no emails yet goes from any outreach mailbox.',
         (LEADS_WRITE,), save_lead_draft, idempotent=True,
         params={
             'lead': LEAD,
             'template': Param('string', 'Key of an email template (list_email_templates).'),
             'variables': Param('object', 'Values for the template\'s variables, like {"finding": "..."}.'),
             'subject': Param('string', 'Without a template: the subject line.'),
-            'body': Param('string', 'Without a template: the message, plain text, without signature.'),
+            'body': Param('string', 'Without a template: the message, plain text. End it with {{signature}} '
+                          'for the signature of the mailbox it goes from.'),
+            'from_mailbox': Param('string', 'Only for a lead with no emails yet: send the first one from this '
+                                  'connected mailbox, like "contact@videoftl.com". Refused when the lead\'s '
+                                  'conversation is on another mailbox.'),
         },
     ),
     Tool(
