@@ -2,6 +2,8 @@
 
 {% block page_title %}Mailboxes{% endblock %}
 
+{% block settings_width %}max-w-6xl{% endblock %}
+
 {% block settings_content %}
 {% with field="bg-elevated border border-border-subtle rounded-control px-2.5 py-1.5 text-sm text-zinc-100 focus:border-border-strong focus:outline-none" %}
 <section class="bg-card border border-border-subtle rounded-card overflow-hidden shadow-sm">
@@ -58,7 +60,7 @@
                     <span class="text-zinc-100">{{ mailbox.sent_today }}</span> <span class="text-xs text-zinc-500">/ {{ mailbox.today_limit }}{% if mailbox.sent_today >= mailbox.today_limit %} · full{% endif %}</span>
                     <div class="mt-1 h-1 w-24 rounded bg-elevated overflow-hidden"><div class="h-full {% if mailbox.sent_today >= mailbox.today_limit %}bg-amber-400{% else %}bg-accent{% endif %}" style="width: {{ mailbox.today_percent }}%"></div></div>
                 </td>
-                <td class="px-3 pt-3 pb-2 align-top text-sm">
+                <td class="px-3 pt-3 pb-2 align-top text-sm min-w-[12rem]">
                     {% if mailbox.last_error %}<span class="text-error" title="{{ mailbox.last_error }}">● Error</span><div class="text-xs text-zinc-500 max-w-xs truncate">{{ mailbox.last_error }}</div>
                     {% else %}<span class="text-success">● Connected</span>{% endif %}
                     <div class="text-xs text-zinc-500">{% if mailbox.last_synced_at %}replies checked {{ mailbox.last_synced_at|timesince }} ago{% else %}not checked yet{% endif %}</div>

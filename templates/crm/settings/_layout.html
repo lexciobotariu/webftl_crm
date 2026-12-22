@@ -33,7 +33,7 @@
         </nav>
 
         <div class="flex-1 min-w-0 overflow-y-auto p-4 md:p-6">
-            <div class="max-w-3xl space-y-4">
+            <div class="{% block settings_width %}max-w-3xl{% endblock %} space-y-4">
                 {% if messages %}
                 <div role="status" class="space-y-2">
                     {% for message in messages %}{% if 'settings' in message.tags %}
