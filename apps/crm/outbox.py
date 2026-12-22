@@ -545,7 +545,7 @@ def _record(mailbox, gmail, data, known, backfill=False):
         if lead is not None:
             _bounced(lead)
     elif message.state == ClientMessage.RECEIVED and not message.is_auto_reply and lead is not None:
-        if _is_unsubscribe(subject):
+        if _is_unsubscribe(subject) or _is_unsubscribe_reply(message.body):
             _unsubscribe(lead)
         else:
             lead.move_on(LeadStatus.REPLIED)
@@ -619,6 +619,21 @@ def _bounced(lead):
 def _is_unsubscribe(subject):
     """The mail an "Unsubscribe" link sends (Gmail, Apple Mail; our List-Unsubscribe header): subject "unsubscribe"."""
     return subject.strip().lower().startswith('unsubscribe')
+
+
+STOP_WORDS = {'unsubscribe'}
+
+
+def _is_unsubscribe_reply(body):
+    """A short reply that only says "unsubscribe", as the email footer asks.
+
+    Only a short answer counts, so "how do I unsubscribe from your newsletter?" stays a reply.
+    """
+    lines = [line.strip() for line in (body or '').split('\n') if line.strip()]
+    if not lines or len(lines) > 3 or len(' '.join(lines)) > 120:
+        return False
+    first = re.sub(r'[^\w\s-]', '', lines[0].lower()).strip()
+    return first in STOP_WORDS
 
 
 def _unsubscribe(lead):

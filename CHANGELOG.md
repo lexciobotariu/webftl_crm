@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.58.1] - 2026-12-22
+
+No migrations, no new dependencies, nothing to set in Dokploy.
+
+### Fixed
+- A reply whose text is just "unsubscribe" (in a lead's thread, any subject) now marks the lead Unsubscribed, like an email with the subject "unsubscribe" already did. Only a short reply counts, so a question that mentions unsubscribing stays a normal reply.
+- Settings > Mailboxes: the card is wider (up to 72rem instead of 48rem), so the Today and Status columns fit without scrolling sideways and the rows are no longer stretched tall.
+
 ## [0.58.0] - 2026-12-22
 
 One migration (`crm.0009_mailbox_pool`), no new dependencies, nothing to set in Dokploy. After deploy: in Settings > Mailboxes turn Outreach on for contact@videoftl.com and give it its own Per day (20–30 to start), and add a signature to each mailbox.
