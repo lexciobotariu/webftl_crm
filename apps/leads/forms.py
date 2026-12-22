@@ -79,7 +79,7 @@ class LeadForm(forms.ModelForm):
         from apps.crm.models import Mailbox
 
         self.fields['send_from'].queryset = Mailbox.objects.all()
-        self.fields['send_from'].empty_label = 'The default mailbox'
+        self.fields['send_from'].empty_label = 'Any outreach mailbox'
         self.fields['labels'].queryset = LeadLabel.objects.all()
         self.fields['labels'].help_text = '' if LeadLabel.objects.exists() else 'Add labels in Settings > Lead labels.'
         if not self.instance.pk and not self.is_bound:

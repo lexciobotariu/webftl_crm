@@ -115,7 +115,7 @@
                         <dt class="{{ key }}">Value</dt><dd class="{{ val }} tabular-nums">{% if lead.value is not None %}{% client_money lead lead.value %}{% else %}<span class="text-zinc-600">Not set</span>{% endif %}</dd>
                         <dt class="{{ key }}">Currency</dt><dd class="{{ val }}">{% if lead.currency %}{{ lead.currency.code }}{% else %}<span class="text-zinc-600">Not set</span>{% endif %}</dd>
                         <dt class="{{ key }}">Follow-up</dt><dd class="{{ val }}">{% if lead.next_follow_up %}{% include "leads/partials/follow_up.html" %}{% else %}<span class="text-zinc-600">None</span>{% endif %}</dd>
-                        {% if mailboxes|length > 1 or lead.send_from %}<dt class="{{ key }}">Send from</dt><dd class="{{ val }}">{% firstof lead.send_from.email sending_mailbox.email %}</dd>{% endif %}
+                        {% if mailboxes|length > 1 or lead.send_from %}<dt class="{{ key }}">Send from</dt><dd class="{{ val }}">{% if lead.send_from %}{{ lead.send_from.email }}{% else %}<span class="text-zinc-400">Any outreach mailbox</span>{% endif %}</dd>{% endif %}
                         <dt class="{{ key }}">Source</dt><dd class="{{ val }}">{{ lead.source.name|default:"Unknown" }}</dd>
                         <dt class="{{ key }}">Assignee</dt><dd class="{{ val }}">{% if lead.assignee %}{% firstof lead.assignee.name lead.assignee.email %}{% else %}<span class="text-zinc-600">Nobody</span>{% endif %}</dd>
                         <dt class="{{ key }}">Added</dt><dd class="{{ val }} text-zinc-400" title="{% if lead.created_by %}by {% firstof lead.created_by.name lead.created_by.email %}{% endif %}">{{ lead.created_at|date:"j M Y" }}</dd>
@@ -144,7 +144,7 @@
                     <i data-lucide="file-text" class="w-3.5 h-3.5"></i>Estimates <span class="px-1.5 rounded-full bg-elevated text-zinc-400 text-[11px]">{{ estimates|length }}</span>
                 </a>
                 {% endif %}
-                {% if sending_mailbox and review_count %}<span class="ml-auto hidden xl:inline text-xs text-zinc-500 truncate">Today <span class="text-zinc-200">{{ sent_today }} / {{ company.daily_send_limit }}</span> sent from {{ sending_mailbox.email }}{% if not in_window and next_window %} · next window {{ next_window|timezone:company.send_timezone|date:"D H:i" }}{% endif %}</span>{% endif %}
+                {% if send_limit and review_count %}<span class="ml-auto hidden xl:inline text-xs text-zinc-500 truncate">Today <span class="text-zinc-200">{{ sent_today }} / {{ send_limit }}</span> sent from {{ sending_label }}{% if not in_window and next_window %} · next window {{ next_window|timezone:company.send_timezone|date:"D H:i" }}{% endif %}</span>{% endif %}
             </nav>
             <div class="flex-1 lg:min-h-0 lg:overflow-y-auto p-5">
                 {% if tab == 'estimates' %}

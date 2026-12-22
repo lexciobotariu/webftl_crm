@@ -77,7 +77,7 @@ def admin():
 def mailbox():
     return Mailbox.objects.create(
         email='contact@webftl.com', display_name='Lex · Web FTL', refresh_token='r', label_id='L1',
-        history_id='50', is_default=True,
+        history_id='50', outreach=True,
     )
 
 
@@ -94,7 +94,8 @@ def statuses_with_triggers():
 class TestDrafts:
     def test_one_open_draft_per_lead(self, lead, mailbox):
         draft = outbox.create_draft(lead, subject='Hi', body='Hello')
-        assert draft.state == ClientMessage.DRAFT and draft.mailbox == mailbox and draft.recipients == lead.email
+        # No email yet: no mailbox of its own, any outreach mailbox sends it.
+        assert draft.state == ClientMessage.DRAFT and draft.mailbox is None and draft.recipients == lead.email
         with pytest.raises(ValidationError):
             outbox.create_draft(lead, subject='Again', body='x')
 
@@ -320,13 +321,15 @@ class TestMailboxSettings:
         response = client.get(reverse('mailbox_callback'), {'state': state, 'code': 'c'})
         assert response.status_code == 302
         mailbox = Mailbox.objects.get()
-        assert mailbox.email == 'contact@webftl.com' and mailbox.is_default and mailbox.label_id == 'L9'
+        assert mailbox.email == 'contact@webftl.com' and mailbox.outreach and mailbox.label_id == 'L9'
         assert mailbox.refresh_token == 'r'
 
     def test_disconnect_puts_queued_back_to_draft(self, client, admin, mailbox, lead, monkeypatch):
         from apps.crm import gmail as gmail_module
 
         monkeypatch.setattr(gmail_module, 'revoke', lambda token: None)
+        lead.send_from = mailbox
+        lead.save(update_fields=['send_from'])
         message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
         client.force_login(admin)
         client.post(reverse('mailbox_disconnect', args=[mailbox.pk]))
@@ -521,3 +524,116 @@ class TestAnyEmailWithTheLead:
         reply = ClientMessage.objects.get(gmail_id='h2')
         assert reply.lead == lead and reply.read_at is not None
         assert outbox.backfill(mailbox, gmail=gmail) == 0
+
+
+class TestMailboxPool:
+    @pytest.fixture
+    def video(self):
+        return Mailbox.objects.create(
+            email='contact@videoftl.com', display_name='Lex · Video FTL', refresh_token='r', label_id='L2',
+            outreach=True, signature='Lex\nVideo FTL',
+        )
+
+    def _queue(self, admin, count, body='Hello'):
+        leads = [LeadFactory(name=f'Co {i}', email=f'info@co{i}.co.uk') for i in range(count)]
+        for lead in leads:
+            outbox.queue(outbox.create_draft(lead, subject='Hi', body=body), user=admin)
+        return leads
+
+    def test_outreach_mailboxes_share_the_queue_and_pin_the_lead(self, gmail, mailbox, video, admin):
+        leads = self._queue(admin, 3)
+        assert outbox.send_queue(TUESDAY_10) == 2  # one from each mailbox
+        sent = ClientMessage.objects.filter(state=ClientMessage.SENT).order_by('pk')
+        assert {message.mailbox.email for message in sent} == {'contact@webftl.com', 'contact@videoftl.com'}
+        for message in sent:
+            message.lead.refresh_from_db()
+            assert message.lead.send_from == message.mailbox
+        assert {str(m['From']) for m, _thread in gmail.sent} == {
+            'Lex · Web FTL <contact@webftl.com>', 'Lex · Video FTL <contact@videoftl.com>',
+        }
+        assert ClientMessage.objects.filter(state=ClientMessage.QUEUED, lead=leads[2], mailbox=None).exists()
+
+    def test_follow_up_goes_from_the_mailbox_of_the_first_email(self, gmail, mailbox, video, admin):
+        lead = LeadFactory(email='info@roof.co.uk', send_from=video)
+        first = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        assert first.mailbox == video
+        mailbox.next_send_at = None
+        assert outbox.send_queue(TUESDAY_10) == 1
+        first.refresh_from_db()
+        assert first.mailbox == video
+        follow_up = outbox.create_draft(lead, subject='Re: Hi', body='Again')
+        assert follow_up.mailbox == video
+
+    def test_mailbox_off_outreach_sends_only_its_own_leads(self, gmail, mailbox, video, admin):
+        video.outreach = False
+        video.save()
+        own = LeadFactory(email='info@own.co.uk', send_from=video)
+        outbox.queue(outbox.create_draft(own, subject='Hi', body='x'), user=admin)
+        self._queue(admin, 2)
+        assert outbox.send_queue(TUESDAY_10) == 2
+        assert ClientMessage.objects.get(lead=own).state == ClientMessage.SENT
+        assert ClientMessage.objects.filter(state=ClientMessage.SENT, mailbox=video).count() == 1
+
+    def test_own_daily_limit_and_gap(self, gmail, mailbox, video, admin):
+        video.daily_limit, video.gap_min, video.gap_max = 1, 10, 10
+        video.save()
+        company = Company.load()
+        assert video.limit(company) == 1 and video.gap(company) == (10, 10)
+        assert mailbox.limit(company) == company.daily_send_limit
+        self._queue(admin, 4)
+        outbox.send_queue(TUESDAY_10)
+        video.refresh_from_db()
+        assert video.next_send_at == TUESDAY_10 + datetime.timedelta(minutes=10)
+        later = TUESDAY_10 + datetime.timedelta(minutes=30)
+        outbox.send_queue(later)
+        assert ClientMessage.objects.filter(state=ClientMessage.SENT, mailbox=video).count() == 1
+        assert ClientMessage.objects.filter(state=ClientMessage.SENT, mailbox=mailbox).count() == 2
+
+    def test_signature_of_the_sending_mailbox(self, gmail, video, admin):
+        lead = LeadFactory(email='info@roof.co.uk')
+        message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello\n\n{{signature}}'), user=admin)
+        outbox.send_queue(TUESDAY_10)
+        message.refresh_from_db()
+        assert message.body == 'Hello\n\nLex\nVideo FTL'
+        assert 'Lex\nVideo FTL' in gmail.sent[0][0].get_content()
+
+    def test_send_now_picks_the_pool_mailbox_with_most_room(self, gmail, mailbox, video, admin):
+        video.daily_limit = 5
+        video.save()
+        lead = LeadFactory(email='info@roof.co.uk')
+        message = outbox.send_draft_now(outbox.create_draft(lead, subject='Hi', body='x'), user=admin)
+        assert message.mailbox == mailbox  # 20 left against 5
+        lead.refresh_from_db()
+        assert lead.send_from == mailbox
+
+    def test_mailbox_settings_save(self, client, admin, mailbox, video):
+        client.force_login(admin)
+        client.post(reverse('mailbox_edit', args=[video.pk]), {
+            'display_name': 'Video', 'daily_limit': '25', 'gap_min': '3', 'gap_max': '', 'signature': ' Lex ',
+        })
+        video.refresh_from_db()
+        assert (video.outreach, video.daily_limit, video.gap_min, video.gap_max, video.signature) == (
+            False, 25, 3, None, 'Lex',
+        )
+        page = client.get(reverse('settings_mailboxes'))
+        assert b'contact@videoftl.com' in page.content and b'own leads only' in page.content
+
+
+def test_migration_pins_leads_with_emails_and_frees_new_drafts(admin, mailbox):
+    import importlib
+
+    from django.apps import apps
+
+    migration = importlib.import_module('apps.crm.migrations.0009_mailbox_pool')
+    talked = LeadFactory(email='a@a.co.uk')
+    ClientMessage.objects.create(lead=talked, kind='email', state='sent', mailbox=mailbox, subject='Hi', body='x')
+    old_draft = ClientMessage.objects.create(lead=talked, kind='email', state='draft', mailbox=mailbox, subject='Re', body='x')
+    fresh = LeadFactory(email='b@b.co.uk')
+    queued = ClientMessage.objects.create(lead=fresh, kind='email', state='queued', mailbox=mailbox, subject='Hi', body='x')
+    migration.pin_and_release(apps, None)
+    talked.refresh_from_db()
+    fresh.refresh_from_db()
+    old_draft.refresh_from_db()
+    queued.refresh_from_db()
+    assert talked.send_from == mailbox and old_draft.mailbox == mailbox
+    assert fresh.send_from is None and queued.mailbox is None

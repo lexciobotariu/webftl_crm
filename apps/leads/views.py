@@ -241,6 +241,8 @@ def lead_detail(request, pk, tab='', message_pk=None):
     position = queue_ids.index(lead.pk) if lead.pk in queue_ids else None
     company = Company.load()
     mailbox = (draft.mailbox if draft and draft.mailbox else None) or outbox.lead_mailbox(lead)
+    # No mailbox of its own: any in the outreach pool sends it, so the counter is the pool's.
+    counted = [mailbox] if mailbox else Mailbox.pool()
     return render(request, 'leads/lead_detail.html', {
         'tab': tab,
         'emails': emails,
@@ -258,7 +260,9 @@ def lead_detail(request, pk, tab='', message_pk=None):
         'mailboxes': Mailbox.objects.all(),
         'email_templates': EmailTemplate.objects.filter(is_active=True),
         'sending_mailbox': mailbox,
-        'sent_today': outbox.sent_today(mailbox, company) if mailbox else 0,
+        'sending_label': mailbox.email if mailbox else ('outreach mailboxes' if len(counted) > 1 else ', '.join(box.email for box in counted)),
+        'sent_today': sum(outbox.sent_today(box, company) for box in counted),
+        'send_limit': sum(box.limit(company) for box in counted),
         'company': company,
         'in_window': outbox.in_window(company),
         'next_window': outbox.next_window_start(company),
@@ -444,8 +448,11 @@ def lead_email_save(request, pk, message_pk):
 
     lead = _lead_or_404(request.user, pk)
     message = _draft_or_404(lead, message_pk)
-    raw_mailbox = request.POST.get('mailbox', '')
-    mailbox = Mailbox.objects.filter(pk=raw_mailbox).first() if raw_mailbox.isdigit() else None
+    raw_mailbox = request.POST.get('mailbox')
+    if raw_mailbox is None:
+        mailbox = outbox.UNCHANGED
+    else:  # empty: any outreach mailbox
+        mailbox = Mailbox.objects.filter(pk=raw_mailbox).first() if raw_mailbox.isdigit() else None
     try:
         outbox.update_draft(
             message, subject=request.POST.get('subject'), body=request.POST.get('body'),

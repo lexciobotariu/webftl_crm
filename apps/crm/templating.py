@@ -19,6 +19,8 @@ COMPANY_ENDINGS = re.compile(
 )
 # The variables every lead has; anything else comes from the app that imported it.
 LEAD_VARIABLES = ('company', 'first_name', 'contact_name', 'website')
+# Filled when the email goes out, from the mailbox it goes from (Settings > Mailboxes).
+SENDER_VARIABLES = ('signature',)
 
 
 class MissingVariables(ValueError):
@@ -90,6 +92,8 @@ def fill(text, values):
     missing = []
 
     def variable(match):
+        if match.group(1) in SENDER_VARIABLES and match.group(1) not in values:
+            return match.group(0)  # left for sign(), when the mailbox is known
         value = (values.get(match.group(1)) or '').strip()
         if not value:
             missing.append(match.group(1))
@@ -120,6 +124,14 @@ def render_for_lead(template, lead, variables=None, seed=None):
     return render(template, values, lead.pk if seed is None else seed)
 
 
+def sign(body, signature):
+    """``{{signature}}`` in ``body`` becomes the sending mailbox's signature (or nothing)."""
+    pattern = re.compile(r'\{\{\s*signature\s*\}\}')
+    if not pattern.search(body):
+        return body
+    return tidy(pattern.sub(lambda _match: (signature or '').strip(), body))
+
+
 def used_variables(template):
     """The variable names a template uses, lead ones first."""
     names = []
@@ -127,4 +139,5 @@ def used_variables(template):
         for match in re.finditer(r'\{\{\s*[#/]?\s*(\w+)\s*\}\}', text):
             if match.group(1) not in names:
                 names.append(match.group(1))
+    names = [name for name in names if name not in SENDER_VARIABLES]
     return [name for name in LEAD_VARIABLES if name in names] + [n for n in names if n not in LEAD_VARIABLES]

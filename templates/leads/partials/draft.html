@@ -27,6 +27,7 @@
                 <label for="draft-mailbox" class="block text-xs uppercase tracking-wide text-zinc-500 mb-1.5">From</label>
                 {% if mailboxes %}
                 <select id="draft-mailbox" name="mailbox" class="{{ input }}">
+                    {% if not lead.send_from %}<option value="" {% if not sending_mailbox %}selected{% endif %}>Any outreach mailbox</option>{% endif %}
                     {% for item in mailboxes %}<option value="{{ item.pk }}" {% if item.pk == sending_mailbox.pk %}selected{% endif %}>{% if item.display_name %}{{ item.display_name }} · {% endif %}{{ item.email }}</option>{% endfor %}
                 </select>
                 {% else %}
@@ -63,7 +64,7 @@
                     class="inline-flex items-center gap-1.5 bg-error/10 border border-error/20 text-error px-3 py-1.5 rounded-control text-xs hover:bg-error/20"><i data-lucide="ban" class="w-3.5 h-3.5"></i>Do not contact</button>
             <span class="ml-auto text-xs text-zinc-500">
                 {% if in_window %}Goes out within minutes{% elif next_window %}Goes out from {{ next_window|timezone:company.send_timezone|date:"D j M, H:i" }} ({{ company.send_timezone }}){% else %}No sending days set{% endif %}, one by one.
-                {% if sending_mailbox %}Today {{ sent_today }} / {{ company.daily_send_limit }} from {{ sending_mailbox.email }}.{% endif %}
+                {% if send_limit %}Today {{ sent_today }} / {{ send_limit }} from {{ sending_label }}.{% endif %}
             </span>
         </div>
     </form>

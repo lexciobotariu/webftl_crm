@@ -22,7 +22,7 @@ def admin():
 
 @pytest.fixture
 def mailbox():
-    return Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', is_default=True)
+    return Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', outreach=True)
 
 
 @pytest.fixture

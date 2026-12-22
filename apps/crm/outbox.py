@@ -35,7 +35,33 @@ QUOTE_START = re.compile(r'^(On .+ wrote:|-----\s*Original Message\s*-----|From:
 
 
 def lead_mailbox(lead):
-    return lead.send_from or Mailbox.default()
+    """The mailbox the lead's conversation is on, or None: any mailbox in the outreach pool may send next."""
+    if lead is None:
+        return None
+    if lead.send_from_id:
+        return lead.send_from
+    last = lead.messages.filter(mailbox__isnull=False, state__in=(ClientMessage.SENT, ClientMessage.RECEIVED))
+    last = last.select_related('mailbox').order_by('-pk').first()
+    return last.mailbox if last else None
+
+
+def pick_mailbox(lead=None, company=None):
+    """For an email that goes now: the lead's mailbox, else the pool's one with the most room today."""
+    own = lead_mailbox(lead)
+    if own is not None:
+        return own
+    boxes = Mailbox.pool()
+    if not boxes:
+        return None
+    company = company or Company.load()
+    return max(boxes, key=lambda box: box.limit(company) - sent_today(box, company))
+
+
+def _pin(lead, mailbox):
+    """After its first email the lead stays on that mailbox, so follow-ups keep the thread."""
+    if lead is not None and not lead.send_from_id:
+        type(lead).objects.filter(pk=lead.pk, send_from__isnull=True).update(send_from=mailbox)
+        lead.send_from = mailbox
 
 
 def create_draft(lead, *, subject, body, user=None, via=''):
@@ -88,7 +114,11 @@ def rerender_drafts(template):
     return changed
 
 
-def update_draft(message, *, subject=None, body=None, recipients=None, mailbox=None):
+UNCHANGED = object()
+
+
+def update_draft(message, *, subject=None, body=None, recipients=None, mailbox=UNCHANGED):
+    """``mailbox``: a Mailbox, or None for any outreach mailbox."""
     if message.state != ClientMessage.DRAFT:
         raise ValidationError('Only a draft can be changed.')
     fields = []
@@ -100,7 +130,7 @@ def update_draft(message, *, subject=None, body=None, recipients=None, mailbox=N
                 fields.append('template_edited')
             setattr(message, name, value)
             fields.append(name)
-    if mailbox is not None:
+    if mailbox is not UNCHANGED:
         message.mailbox = mailbox
         fields.append('mailbox')
     message.save(update_fields=[*dict.fromkeys(fields), 'updated_at'])
@@ -120,7 +150,7 @@ def _check_sendable(message, lead):
     for address in addresses:
         if blocked_entry(address, email_domain(address)):
             raise ValidationError(f'{address} is on the Do not contact list.')
-    if (message.mailbox or (lead and lead_mailbox(lead))) is None:
+    if (message.mailbox or lead_mailbox(lead)) is None and not Mailbox.objects.exists():
         raise ValidationError('Connect a mailbox in Settings > Mailboxes first.')
 
 
@@ -201,11 +231,12 @@ def build_mime(message, mailbox, previous=None):
 
 def send_now(message, gmail=None):
     """Send ``message`` (queued, or a reply) through its mailbox. Returns it; raises GmailError."""
-    mailbox = message.mailbox or lead_mailbox(message.lead)
+    mailbox = message.mailbox or pick_mailbox(message.lead)
     if mailbox is None:
         raise GmailError('No mailbox connected.')
     gmail = gmail or Gmail(mailbox)
     previous = _thread_of(message.lead)
+    message.body = templating.sign(message.body, mailbox.signature)
     mime = build_mime(message, mailbox, previous)
     result = gmail.send(bytes(mime), previous.gmail_thread_id if previous else '')
     try:
@@ -220,11 +251,12 @@ def send_now(message, gmail=None):
     message.message_id_header = mime['Message-ID']
     message.error = ''
     message.save(update_fields=[
-        'mailbox', 'state', 'sent_at', 'gmail_id', 'gmail_thread_id', 'message_id_header', 'error', 'updated_at',
+        'mailbox', 'body', 'state', 'sent_at', 'gmail_id', 'gmail_thread_id', 'message_id_header', 'error', 'updated_at',
     ])
     if message.lead_id:
         from apps.leads.models import LeadStatus
 
+        _pin(message.lead, mailbox)
         message.lead.move_on(LeadStatus.SENT)
     return message
 
@@ -243,7 +275,7 @@ def send_draft_now(message, *, user):
             raise ValidationError('It has gone out already, or it is no longer a draft.')
         _check_sendable(locked, locked.lead)
         locked.author = locked.author or user
-        locked.mailbox = locked.mailbox or lead_mailbox(locked.lead)
+        locked.mailbox = locked.mailbox or pick_mailbox(locked.lead)
         locked.queued_at = locked.queued_at or timezone.now()
         locked.state = ClientMessage.QUEUED
         locked.save(update_fields=['author', 'mailbox', 'queued_at', 'state', 'updated_at'])
@@ -271,7 +303,7 @@ def reply(lead, *, user, body, subject=''):
     message = ClientMessage(
         lead=lead, client=lead.client, kind=ClientMessage.EMAIL, state=ClientMessage.QUEUED,
         subject=subject[:255], body=body.strip(), recipients=to, author=user,
-        mailbox=(previous.mailbox if previous and previous.mailbox else lead_mailbox(lead)),
+        mailbox=(previous.mailbox if previous and previous.mailbox else pick_mailbox(lead)),
     )
     _check_sendable(message, lead)
     message.save()
@@ -325,14 +357,14 @@ def sent_today(mailbox, company, now=None):
     ).count()
 
 
-def _next_in_queue(mailbox):
-    """The next queued email for ``mailbox``; ones with no mailbox go from the default."""
+def _next_in_queue(mailbox, in_pool):
+    """The next queued email ``mailbox`` may send: its own leads', and when it is in the
+    outreach pool, the shared queue (emails to leads not on any mailbox yet)."""
     queued = ClientMessage.objects.filter(state=ClientMessage.QUEUED).select_related('lead', 'lead__status')
-    default = Mailbox.default()
-    if default is not None and default.pk == mailbox.pk:
-        queued = queued.filter(Q(mailbox=mailbox) | Q(mailbox__isnull=True))
-    else:
-        queued = queued.filter(mailbox=mailbox)
+    mine = Q(mailbox=mailbox) | Q(mailbox__isnull=True, lead__send_from=mailbox)
+    if in_pool:
+        mine |= Q(mailbox__isnull=True, lead__send_from__isnull=True)
+    queued = queued.filter(mine)
     return queued.order_by('-send_first', 'queued_at', 'pk').first()
 
 
@@ -343,13 +375,14 @@ def send_queue(now=None):
     if not in_window(company, now):
         return 0
     sent = 0
+    pool = {box.pk for box in Mailbox.pool()}
     for mailbox in Mailbox.objects.all():
         if mailbox.next_send_at and mailbox.next_send_at > now:
             continue
-        if sent_today(mailbox, company, now) >= company.daily_send_limit:
+        if sent_today(mailbox, company, now) >= mailbox.limit(company):
             continue
         with transaction.atomic():
-            message = _next_in_queue(mailbox)
+            message = _next_in_queue(mailbox, mailbox.pk in pool)
             if message is None:
                 continue
             message = ClientMessage.objects.select_for_update(skip_locked=True).filter(
@@ -373,7 +406,7 @@ def send_queue(now=None):
                 message.error = str(error)
                 message.save(update_fields=['state', 'error', 'mailbox', 'updated_at'])
                 mailbox.last_error = str(error)
-            low, high = sorted((company.send_gap_min, company.send_gap_max))
+            low, high = mailbox.gap(company)
             mailbox.next_send_at = now + datetime.timedelta(seconds=random.randint(low * 60, max(low, high) * 60))
             mailbox.save(update_fields=['next_send_at', 'last_error'])
     return sent
@@ -491,6 +524,8 @@ def _record(mailbox, gmail, data, known, backfill=False):
             message.read_at = timezone.now()
     message.save()
     ClientMessage.objects.filter(pk=message.pk).update(created_at=received_at)
+    if anchor.lead is not None:
+        _pin(anchor.lead, mailbox)
     try:
         gmail.add_label(data['id'], mailbox.label_id)
     except GmailError:

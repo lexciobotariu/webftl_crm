@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.58.0] - 2026-12-22
+
+One migration (`crm.0009_mailbox_pool`), no new dependencies, nothing to set in Dokploy. After deploy: in Settings > Mailboxes turn Outreach on for contact@videoftl.com and give it its own Per day (20–30 to start), and add a signature to each mailbox.
+
+### Added
+- **Outreach pool**: lead emails go out from several mailboxes. Every mailbox with **Outreach** on (Settings > Mailboxes) takes the next email from one shared queue, at its own pace. A lead stays on the mailbox of its first email, so follow-ups and replies keep the thread and the address. A mailbox with Outreach off sends only for the leads already on it.
+- Per mailbox: **Per day** limit and **Gap** in minutes (empty uses Settings > Sending), and how many went out today.
+- Per mailbox **Signature**, put in an email by `{{signature}}` (templates or your own text) when it goes out from that mailbox.
+- MCP `get_lead`: `mailbox` (our address the conversation is on; null before the first email), `mailbox` on each email and `from_mailbox` on the draft. `save_lead_draft` keeps the draft on the conversation's mailbox and takes `from_mailbox` for a lead's first email (refused if the conversation is on another mailbox). `send_lead_draft` returns `from_mailbox`.
+
+### Changed
+- The **Default** mailbox is gone: the old default becomes the first mailbox in the pool. Drafts of leads with no email yet are no longer tied to it, so the queue already waiting is shared too. Leads that already have emails stay on that mailbox.
+- A lead's **Send from** reads "Any outreach mailbox" until its first email; the draft's From has the same choice.
+
 ## [0.57.1] - 2026-12-17
 
 No migrations, no new dependencies, nothing to set in Dokploy.
