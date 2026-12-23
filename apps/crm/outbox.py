@@ -154,14 +154,37 @@ def _check_sendable(message, lead):
         raise ValidationError('Connect a mailbox in Settings > Mailboxes first.')
 
 
-def queue(message, *, user, first=False):
+KEEP = object()
+
+
+def local_today(company=None, now=None):
+    """Today in the Settings > Sending time zone (send_after and the pause are such days)."""
+    company = company or Company.load()
+    return (now or timezone.now()).astimezone(company_zone(company)).date()
+
+
+def _check_send_after(day):
+    if day is not None and day < local_today():
+        raise ValidationError('Pick today or a later day.')
+
+
+def queue(message, *, user, first=False, send_after=KEEP):
     """Put a draft in the send queue (``first``: at the front, so it goes out first in the next window).
 
-    A queued email with ``first`` moves to the front.
+    A queued email with ``first`` moves to the front. ``send_after`` (a date, or None to
+    clear it) holds it until that day; left out, a queued email keeps its day.
     """
-    if first and message.state == ClientMessage.QUEUED:
-        message.send_first = True
-        message.save(update_fields=['send_first', 'updated_at'])
+    if send_after is not KEEP:
+        _check_send_after(send_after)
+    if message.state == ClientMessage.QUEUED and (first or send_after is not KEEP):
+        fields = ['updated_at']
+        if first:
+            message.send_first = True
+            fields.append('send_first')
+        if send_after is not KEEP:
+            message.send_after = send_after
+            fields.append('send_after')
+        message.save(update_fields=fields)
         return message
     if message.state != ClientMessage.DRAFT:
         raise ValidationError('Only a draft can be queued.')
@@ -169,9 +192,12 @@ def queue(message, *, user, first=False):
     message.state = ClientMessage.QUEUED
     message.queued_at = timezone.now()
     message.send_first = first
+    message.send_after = None if send_after is KEEP else send_after
     message.author = message.author or user
     message.mailbox = message.mailbox or lead_mailbox(message.lead)
-    message.save(update_fields=['state', 'queued_at', 'send_first', 'author', 'mailbox', 'updated_at'])
+    message.save(update_fields=[
+        'state', 'queued_at', 'send_first', 'send_after', 'author', 'mailbox', 'updated_at',
+    ])
     return message
 
 
@@ -189,7 +215,8 @@ def unqueue(message):
         raise ValidationError('It is not in the queue.')
     message.state = ClientMessage.DRAFT
     message.send_first = False
-    message.save(update_fields=['state', 'send_first', 'updated_at'])
+    message.send_after = None
+    message.save(update_fields=['state', 'send_first', 'send_after', 'updated_at'])
     return message
 
 
@@ -323,21 +350,32 @@ def company_zone(company):
         return ZoneInfo('UTC')
 
 
+def is_paused(company, now=None):
+    """Sending paused (Settings > Sending > Pause until) on this day."""
+    return bool(company.send_paused_until) and local_today(company, now) < company.send_paused_until
+
+
 def in_window(company, now=None):
+    if is_paused(company, now):
+        return False
     local = (now or timezone.now()).astimezone(company_zone(company))
     days = {int(day) for day in company.send_days.split(',') if day.strip().isdigit()}
     return local.weekday() in days and company.send_start <= local.time() < company.send_end
 
 
-def next_window_start(company, now=None):
-    """When sending can next start, for the counter on the lead page."""
+def next_window_start(company, now=None, not_before=None):
+    """When sending can next start (on ``not_before`` or later: a day), for the lead page."""
     zone = company_zone(company)
     local = (now or timezone.now()).astimezone(zone)
     days = {int(day) for day in company.send_days.split(',') if day.strip().isdigit()}
     if not days:
         return None
+    first = local.date()
+    for later in (company.send_paused_until if is_paused(company, now) else None, not_before):
+        if later and later > first:
+            first = later
     for offset in range(8):
-        day = local.date() + datetime.timedelta(days=offset)
+        day = first + datetime.timedelta(days=offset)
         if day.weekday() not in days:
             continue
         start = datetime.datetime.combine(day, company.send_start, tzinfo=zone)
@@ -357,10 +395,12 @@ def sent_today(mailbox, company, now=None):
     ).count()
 
 
-def _next_in_queue(mailbox, in_pool):
+def _next_in_queue(mailbox, in_pool, today):
     """The next queued email ``mailbox`` may send: its own leads', and when it is in the
-    outreach pool, the shared queue (emails to leads not on any mailbox yet)."""
+    outreach pool, the shared queue (emails to leads not on any mailbox yet). Emails held
+    to a later day (send_after) wait."""
     queued = ClientMessage.objects.filter(state=ClientMessage.QUEUED).select_related('lead', 'lead__status')
+    queued = queued.filter(Q(send_after__isnull=True) | Q(send_after__lte=today))
     mine = Q(mailbox=mailbox) | Q(mailbox__isnull=True, lead__send_from=mailbox)
     if in_pool:
         mine |= Q(mailbox__isnull=True, lead__send_from__isnull=True)
@@ -375,6 +415,7 @@ def send_queue(now=None):
     if not in_window(company, now):
         return 0
     sent = 0
+    today = local_today(company, now)
     pool = {box.pk for box in Mailbox.pool()}
     for mailbox in Mailbox.objects.all():
         if mailbox.next_send_at and mailbox.next_send_at > now:
@@ -382,7 +423,7 @@ def send_queue(now=None):
         if sent_today(mailbox, company, now) >= mailbox.limit(company):
             continue
         with transaction.atomic():
-            message = _next_in_queue(mailbox, mailbox.pk in pool)
+            message = _next_in_queue(mailbox, mailbox.pk in pool, today)
             if message is None:
                 continue
             message = ClientMessage.objects.select_for_update(skip_locked=True).filter(

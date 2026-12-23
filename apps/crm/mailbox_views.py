@@ -146,4 +146,5 @@ def settings_sending(request):
         'form': form,
         'next_window': outbox.next_window_start(company),
         'in_window': outbox.in_window(company),
+        'paused_until': company.send_paused_until if outbox.is_paused(company) else None,
     }, status=status)

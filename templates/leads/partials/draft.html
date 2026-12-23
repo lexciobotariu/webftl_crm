@@ -62,8 +62,10 @@
                     class="bg-elevated border border-border-subtle px-3 py-1.5 rounded-control text-xs text-zinc-400 hover:text-zinc-200 hover:bg-hover">Skip</button>
             <button type="button" hx-post="{% url 'lead_email_action' lead.pk draft.pk 'block' %}" hx-swap="none" hx-confirm="Mark {{ lead.name }} Do not contact? The email goes on the list and the draft is skipped."
                     class="inline-flex items-center gap-1.5 bg-error/10 border border-error/20 text-error px-3 py-1.5 rounded-control text-xs hover:bg-error/20"><i data-lucide="ban" class="w-3.5 h-3.5"></i>Do not contact</button>
+            <label class="inline-flex items-center gap-1.5 text-xs text-zinc-500" title="Queue only: it waits until this day (follow-ups, out of office). Empty: with the queue.">Send after
+                <input type="date" name="send_after" min="{{ today|date:'Y-m-d' }}" class="bg-elevated border border-border-subtle rounded-control px-2 py-1 text-xs text-zinc-200"></label>
             <span class="ml-auto text-xs text-zinc-500">
-                {% if in_window %}Goes out within minutes{% elif next_window %}Goes out from {{ next_window|timezone:company.send_timezone|date:"D j M, H:i" }} ({{ company.send_timezone }}){% else %}No sending days set{% endif %}, one by one.
+                {% if paused_until %}Sending paused until {{ paused_until|date:"D j M" }}. {% endif %}{% if in_window %}Goes out within minutes{% elif next_window %}Goes out from {{ next_window|timezone:company.send_timezone|date:"D j M, H:i" }} ({{ company.send_timezone }}){% else %}No sending days set{% endif %}, one by one.
                 {% if send_limit %}Today {{ sent_today }} / {{ send_limit }} from {{ sending_label }}.{% endif %}
             </span>
         </div>

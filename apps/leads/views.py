@@ -18,6 +18,7 @@ from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from apps.accounts.decorators import require_permission
@@ -264,6 +265,8 @@ def lead_detail(request, pk, tab='', message_pk=None):
         'sent_today': sum(outbox.sent_today(box, company) for box in counted),
         'send_limit': sum(box.limit(company) for box in counted),
         'company': company,
+        'today': outbox.local_today(company),
+        'paused_until': company.send_paused_until if outbox.is_paused(company) else None,
         'in_window': outbox.in_window(company),
         'next_window': outbox.next_window_start(company),
         'review_count': len(queue_ids),
@@ -484,11 +487,23 @@ def lead_email_template(request, pk, message_pk):
     return _redirect(reverse('lead_email_open', args=[lead.pk, message.pk]))
 
 
+def _send_after(data):
+    """The "Send after" day of the form, None when empty; refused when it is not a date."""
+    raw = (data.get('send_after') or '').strip()
+    if not raw:
+        return None
+    day = parse_date(raw) if len(raw) == 10 else None
+    if day is None:
+        raise ValidationError('Send after must be a date.')
+    return day
+
+
 @login_required
 @require_permission('access_leads')
 @require_POST
 def lead_email_action(request, pk, message_pk, action):
-    """Queue, Queue first, Send now, Skip, Do not contact, or take a queued email back to draft."""
+    """Queue, Queue first, Send now, Skip, Do not contact, take a queued email back to draft,
+    or hold a queued email until a day (schedule; send_after empty clears it)."""
     from apps.crm import outbox
 
     lead = _lead_or_404(request.user, pk)
@@ -497,12 +512,20 @@ def lead_email_action(request, pk, message_pk, action):
         if message.state == ClientMessage.DRAFT and ('subject' in request.POST or 'body' in request.POST):
             outbox.update_draft(message, subject=request.POST.get('subject'), body=request.POST.get('body'),
                                 recipients=request.POST.get('recipients'))
+        send_after = _send_after(request.POST)
+        # Left out of the form (Move to front): a queued email keeps its day.
+        held = {'send_after': send_after} if 'send_after' in request.POST else {}
         if action == 'queue':
-            outbox.queue(message, user=request.user)
-            note = 'Queued.'
+            outbox.queue(message, user=request.user, **held)
+            note = f'Queued, from {send_after:%a %-d %b}.' if send_after else 'Queued.'
         elif action == 'first':
-            outbox.queue(message, user=request.user, first=True)
+            outbox.queue(message, user=request.user, first=True, **held)
             note = 'Queued first: it goes out before the rest of the queue.'
+        elif action == 'schedule':
+            if message.state != ClientMessage.QUEUED:
+                return HttpResponse('Queue it first.', status=400)
+            outbox.queue(message, user=request.user, send_after=send_after)
+            note = f'It goes out from {send_after:%a %-d %b}.' if send_after else 'It goes out with the queue.'
         elif action == 'now':
             outbox.send_draft_now(message, user=request.user)
             note = f'Sent to {message.recipients}.'

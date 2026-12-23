@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.59.0] - 2026-12-23
+
+Two migrations (`crm.0010_send_pause`: Company.send_paused_until; `clients.0013_clientmessage_send_after`: ClientMessage.send_after), both nullable fields, nothing to backfill. No new dependencies, nothing to set in Dokploy.
+
+### Added
+- Settings > Sending > **Pause until**: for holidays. Nothing from the queue goes out before that day, for every mailbox; the queue keeps its order and sending starts again on that day. Replies you write still go out. The lead page and Settings say "Paused until …".
+- **Send after** on one email: a day field next to Queue on the draft, and on a queued email ("Send after" next to Back to draft). The email waits until that day (follow-ups, someone out of office); empty clears it. Queued emails show "Queued, from 5 Jan". Back to draft clears the day.
+- MCP `send_lead_draft`: `when="unqueue"` (out of the queue, a draft again), `when="skip"`, and `send_after` (YYYY-MM-DD; on a queued email with `when="queue"` it changes the day, null clears it). New tool `pause_sending(until)` (admins, scope leads:send). `list_leads(queued=true)` lists leads with a queued email and their `send_after`; `get_lead` emails carry `send_after`.
+
 ## [0.58.1] - 2026-12-22
 
 No migrations, no new dependencies, nothing to set in Dokploy.

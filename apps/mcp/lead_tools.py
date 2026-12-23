@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.clients.models import ClientMessage
 from apps.crm import outbox, templating
-from apps.crm.models import EmailTemplate
+from apps.crm.models import Company, EmailTemplate
 from apps.leads import imports, services
 from apps.leads.models import LeadNote, LeadStatus
 from apps.tasks.sources import current_name
@@ -120,6 +120,7 @@ def lead_details(request, lead):
                 'mailbox': message.mailbox.email if message.mailbox else None,
                 'text': message.body[:2000] or None,
                 'failed': message.failed,
+                'send_after': message.send_after.isoformat() if message.send_after else None,
             }
             for message in lead.messages.filter(kind='email').exclude(state=ClientMessage.DRAFT)
             .select_related('mailbox')[:10]
@@ -129,8 +130,11 @@ def lead_details(request, lead):
     return data
 
 
-def list_leads(request, user, text=None, status=None, source=None, label=None, include_closed=False, limit=25):
+def list_leads(request, user, text=None, status=None, source=None, label=None, include_closed=False, limit=25,
+               queued=False):
     leads = _leads(user)
+    if queued:
+        leads = leads.filter(messages__state=ClientMessage.QUEUED).distinct()
     if text:
         leads = leads.filter(
             Q(name__icontains=text) | Q(contact_name__icontains=text) | Q(email__icontains=text)
@@ -146,7 +150,15 @@ def list_leads(request, user, text=None, status=None, source=None, label=None, i
         leads = leads.filter(labels__name__iexact=label.strip())
     limit = max(1, min(limit or 25, LIST_LIMIT))
     rows = list(leads.order_by('-updated_at', '-pk')[:limit + 1])
-    return {'leads': [lead_summary(request, lead) for lead in rows[:limit]], 'more': len(rows) > limit}
+    result = [lead_summary(request, lead) for lead in rows[:limit]]
+    if queued:
+        held = dict(ClientMessage.objects.filter(
+            state=ClientMessage.QUEUED, lead__in=[row['id'] for row in result],
+        ).values_list('lead_id', 'send_after'))
+        for row in result:
+            day = held.get(row['id'])
+            row['send_after'] = day.isoformat() if day else None
+    return {'leads': result, 'more': len(rows) > limit}
 
 
 def get_lead(request, user, lead):
@@ -258,31 +270,64 @@ def save_lead_draft(request, user, lead, subject=None, body=None, template=None,
     return {'lead': lead.pk, 'draft': _draft(lead), 'url': _url(request, lead)}
 
 
-def send_lead_draft(request, user, lead, when):
+def send_lead_draft(request, user, lead, when, send_after=outbox.KEEP):
     lead = _lead(user, lead)
-    message = lead.messages.filter(state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED)).order_by(
-        'state', '-pk',  # 'draft' sorts before 'queued'
-    ).first()
+    order = ('state', '-pk')  # 'draft' sorts before 'queued'
+    if when in ('unqueue', 'skip'):
+        order = ('-state', '-pk')  # the queued email first
+    message = lead.messages.filter(state__in=(ClientMessage.DRAFT, ClientMessage.QUEUED)).order_by(*order).first()
     if message is None:
-        raise ToolError('The lead has no draft. Write one with save_lead_draft first.')
+        raise ToolError('The lead has no draft and nothing queued. Write a draft with save_lead_draft first.')
+    held = {} if send_after is outbox.KEEP else {'send_after': send_after}
     try:
         if when == 'now':
             outbox.send_draft_now(message, user=user)
             done = f'Sent to {message.recipients}.'
+        elif when == 'unqueue':
+            outbox.unqueue(message)
+            done = 'Taken out of the queue: it is a draft again.'
+        elif when == 'skip':
+            outbox.skip(message)
+            done = 'Skipped: it will not be sent.'
         elif when == 'first':
-            outbox.queue(message, user=user, first=True)
+            outbox.queue(message, user=user, first=True, **held)
             done = 'Queued first: it goes out before the rest of the queue, in the next sending window.'
-        elif message.state == ClientMessage.QUEUED:
+        elif message.state == ClientMessage.QUEUED and not held:
             done = 'It is in the queue already.'
         else:
-            outbox.queue(message, user=user)
+            outbox.queue(message, user=user, **held)
             done = 'Queued: it goes out in the sending window, one email at a time.'
     except ValidationError as error:
         raise ToolError(error.messages[0]) from None
     message.refresh_from_db()
+    if message.state == ClientMessage.QUEUED and message.send_after:
+        done += f' It waits until {message.send_after.isoformat()}.'
+    company = Company.load()
+    if message.state == ClientMessage.QUEUED and outbox.is_paused(company):
+        done += f' Sending is paused until {company.send_paused_until.isoformat()}.'
     return {'lead': lead.pk, 'state': message.state, 'result': done, 'subject': message.subject,
             'to': message.recipients, 'from_mailbox': message.mailbox.email if message.mailbox else None,
+            'send_after': message.send_after.isoformat() if message.send_after else None,
             'url': _url(request, lead)}
+
+
+def pause_sending(request, user, until):
+    if not user.is_admin:
+        raise ToolError('Only an admin can pause sending (Settings > Sending).')
+    if until is not None and until <= outbox.local_today():
+        raise ToolError('Pick a later day, or null to send again now.')
+    company = Company.load()
+    company.send_paused_until = until
+    company.save(update_fields=['send_paused_until'])
+    start = outbox.next_window_start(company)
+    queued = ClientMessage.objects.filter(state=ClientMessage.QUEUED).count()
+    return {
+        'paused_until': until.isoformat() if until else None,
+        'queued': queued,
+        'next_window': start.isoformat(timespec='minutes') if start else None,
+        'result': (f'Paused: nothing from the queue goes out before {until.isoformat()}; the queue keeps its order. '
+                   'Replies still go out.' if until else 'Sending is on again.'),
+    }
 
 
 def _via(request):
@@ -336,6 +381,7 @@ LEAD_TOOLS = [
             'label': Param('string', 'Label name.'),
             'include_closed': Param('boolean', 'Include Won and Lost leads.'),
             'limit': Param('integer', f'At most this many (default 25, max {LIST_LIMIT}).'),
+            'queued': Param('boolean', 'Only leads with an email in the send queue; each row then has send_after.'),
         },
     ),
     Tool(
@@ -403,17 +449,32 @@ LEAD_TOOLS = [
         },
     ),
     Tool(
-        'send_lead_draft', 'Queue or send the email draft of a lead',
+        'send_lead_draft', 'Queue, send, hold or take back the email of a lead',
         'Send the lead\'s email draft (save_lead_draft writes it). when="queue" puts it in the send queue: it '
         'goes out in the sending window set in the app, one email at a time with a pause between them. '
         'when="first" puts it (or moves it) at the front of the queue, for someone waiting for an answer. '
         'when="now" sends it at once, also when it is queued already; use it only when the person asks or the '
-        'lead is waiting for it. Sending cannot be undone. Leads marked do not contact are refused.',
+        'lead is waiting for it. Sending cannot be undone. when="unqueue" takes the queued email out of the '
+        'queue (a draft again); when="skip" drops the draft or queued email. send_after (YYYY-MM-DD, with queue '
+        'or first) holds the email until that day, for follow-ups or someone out of office; with when="queue" on '
+        'an email already queued it changes its day, null clears it. Leads marked do not contact are refused.',
         (LEADS_WRITE, LEADS_SEND), send_lead_draft,
         params={
             'lead': LEAD,
-            'when': Param('string', '"queue", "first" or "now".', required=True, enum=('queue', 'first', 'now')),
+            'when': Param('string', '"queue", "first", "now", "unqueue" or "skip".', required=True,
+                          enum=('queue', 'first', 'now', 'unqueue', 'skip')),
+            'send_after': Param('date', 'Not before this day (YYYY-MM-DD, sending time zone). Null clears it.',
+                                nullable=True),
         },
+    ),
+    Tool(
+        'pause_sending', 'Pause the lead email queue until a day',
+        'For holidays: nothing from the send queue goes out before this day, for every lead and mailbox; the '
+        'queue keeps its order and sending starts again on that day. Replies sent with "now" still go. '
+        'until=null turns sending on again. Admins only (Settings > Sending > Pause until).',
+        (LEADS_SEND,), pause_sending, idempotent=True,
+        params={'until': Param('date', 'First day sending is on again, YYYY-MM-DD; null: on now.',
+                               required=True, nullable=True)},
     ),
     Tool(
         'list_email_templates', 'List email templates',

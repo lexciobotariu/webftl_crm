@@ -11,6 +11,10 @@
             {% if message.state == 'queued' %}
             {% if not message.send_first %}<button hx-post="{% url 'lead_email_action' lead.pk message.pk 'first' %}" hx-swap="none" class="{{ btn }}" title="It goes out before the rest of the queue"><i data-lucide="list-start" class="w-3.5 h-3.5"></i>Move to front</button>{% endif %}
             <button hx-post="{% url 'lead_email_action' lead.pk message.pk 'now' %}" hx-swap="none" hx-disable="this" class="{{ btn }}" title="Send it now, outside the queue and the sending window"><i data-lucide="zap" class="w-3.5 h-3.5"></i>Send now</button>
+            <form hx-post="{% url 'lead_email_action' lead.pk message.pk 'schedule' %}" hx-swap="none" class="inline-flex items-center gap-1.5" title="It waits until this day (follow-ups, out of office). Empty: with the queue.">
+                <input type="date" name="send_after" value="{{ message.send_after|date:'Y-m-d' }}" min="{{ today|date:'Y-m-d' }}" aria-label="Send after" class="bg-elevated border border-border-subtle rounded-control px-2 py-1 text-xs text-zinc-200">
+                <button type="submit" class="{{ btn }}"><i data-lucide="calendar-clock" class="w-3.5 h-3.5"></i>Send after</button>
+            </form>
             <button hx-post="{% url 'lead_email_action' lead.pk message.pk 'unqueue' %}" hx-swap="none" class="{{ btn }}"><i data-lucide="undo-2" class="w-3.5 h-3.5"></i>Back to draft</button>
             {% endif %}
             {% if can_reply and message.gmail_thread_id %}
