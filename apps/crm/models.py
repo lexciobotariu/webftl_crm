@@ -52,6 +52,8 @@ class Company(models.Model):
     daily_send_limit = models.PositiveIntegerField(default=20)
     send_gap_min = models.PositiveIntegerField(default=1)
     send_gap_max = models.PositiveIntegerField(default=3)
+    # Holidays: no queued email goes out before this day (in send_timezone); empty = not paused.
+    send_paused_until = models.DateField(null=True, blank=True)
     email_footer = models.TextField(blank=True, help_text='Added under every lead email; empty adds nothing.')
 
     class Meta:

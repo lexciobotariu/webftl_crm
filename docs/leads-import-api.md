@@ -49,7 +49,7 @@ HTTP errors: 401 without a valid token (refresh it), 403 when the person's prese
 
 | Tool | Scope | Arguments |
 |---|---|---|
-| `list_leads` | leads:read | `text`, `status`, `source`, `label`, `include_closed` (bool), `limit` (≤100) → `{leads: [...], more}` |
+| `list_leads` | leads:read | `text`, `status`, `source`, `label`, `include_closed` (bool), `limit` (≤100), `queued` (bool: only leads with a queued email; rows then carry `send_after`) → `{leads: [...], more}` |
 | `get_lead` | leads:read | `lead` (id) → contact fields, `about`, `labels`, `status`, `source`, `do_not_contact`, `is_client`, last 10 `notes`, `draft`, last 10 `emails` (direction out/in, state, reply text), `url` |
 | `create_lead` | leads:write | the fields above → `{lead_id, created, status, skipped, draft_id, url}` (+ `missing_variables`) |
 | `update_lead` | leads:write | `lead` + any of `name`, `contact_name`, `email`, `phone`, `website`, `address`, `next_follow_up` (YYYY-MM-DD), `labels` (replaces all). About cannot be changed: use `add_lead_note` |
@@ -57,7 +57,8 @@ HTTP errors: 401 without a valid token (refresh it), 403 when the person's prese
 | `add_lead_note` | leads:write | `lead`, `text` |
 | `mark_do_not_contact` | leads:write | `lead`, `reason` → flags the lead and puts its email on the do-not-contact list |
 | `save_lead_draft` | leads:write | `lead` + `template` and `variables`, or `subject` and `body` → writes or replaces the lead's draft. Never sends |
-| `send_lead_draft` | leads:write + leads:send | `lead`, `when` (`queue`: into the send queue, goes out in the sending window one by one; `first`: at the front of the queue; `now`: at once, also when already queued) → `{lead, state, result, subject, to, url}`. Refused for Do not contact |
+| `send_lead_draft` | leads:write + leads:send | `lead`, `when` (`queue`: into the send queue, goes out in the sending window one by one; `first`: at the front of the queue; `now`: at once, also when already queued; `unqueue`: out of the queue, a draft again; `skip`: dropped), `send_after` (YYYY-MM-DD: waits until that day; with `queue` on a queued email it changes the day, null clears) → `{lead, state, result, subject, to, from_mailbox, send_after, url}`. Refused for Do not contact |
+| `pause_sending` | leads:send | `until` (YYYY-MM-DD, or null to send again) → nothing from the queue goes out before that day, the queue keeps its order. Admins only |
 | `list_email_templates` | leads:read | → active templates: `key`, `name`, `subject`, `body`, `variables` |
 
 Not available: deletes, estimated value/estimates, sending email.

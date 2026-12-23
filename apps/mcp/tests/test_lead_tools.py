@@ -269,3 +269,54 @@ def test_unsubscribe_taken_for_auto_reply_is_backfilled(admin):
     assert lead.do_not_contact and lead.status.kind == LeadStatus.LOST
     assert [label.name for label in lead.labels.all()] == ['Unsubscribed']
     assert not ClientMessage.objects.get(lead=lead).is_auto_reply
+
+
+class TestHoldTools:
+    @pytest.fixture
+    def mcp(self, client, admin, monkeypatch):
+        from apps.crm import outbox
+        from apps.crm.models import Mailbox
+        from apps.crm.tests.test_outbox import FakeGmail
+
+        Mailbox.objects.create(email='contact@webftl.com', refresh_token='r', outreach=True)
+        monkeypatch.setattr(outbox, 'Gmail', lambda mailbox=None: FakeGmail())
+        return McpClient(client, make_token(admin, scope=LEADS + ' leads:send'))
+
+    def test_send_after_unqueue_skip_and_queued_filter(self, mcp):
+        import datetime
+
+        day = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+        lead = LeadFactory(email='info@roof.co.uk')
+        LeadFactory(email='other@x.co.uk')
+        ok(mcp.call('save_lead_draft', lead=lead.pk, subject='Hi', body='Hello'))
+        queued = ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue', send_after=day))
+        assert queued['state'] == 'queued' and queued['send_after'] == day and day in queued['result']
+        rows = ok(mcp.call('list_leads', queued=True))['leads']
+        assert [row['id'] for row in rows] == [lead.pk] and rows[0]['send_after'] == day
+        assert ok(mcp.call('get_lead', lead=lead.pk))['emails'][0]['send_after'] == day
+        # Already queued: queue + send_after changes the day; null clears it.
+        assert ok(mcp.call('send_lead_draft', lead=lead.pk, when='queue', send_after=None))['send_after'] is None
+        assert 'later day' in refused(mcp.call('send_lead_draft', lead=lead.pk, when='queue', send_after='2020-01-01'))
+        assert ok(mcp.call('send_lead_draft', lead=lead.pk, when='unqueue'))['state'] == 'draft'
+        assert ok(mcp.call('list_leads', queued=True))['leads'] == []
+        assert ok(mcp.call('send_lead_draft', lead=lead.pk, when='skip'))['state'] == 'skipped'
+
+    def test_pause_sending(self, mcp):
+        import datetime
+
+        from apps.crm.models import Company
+
+        day = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+        paused = ok(mcp.call('pause_sending', until=day))
+        assert paused['paused_until'] == day and Company.load().send_paused_until.isoformat() == day
+        assert 'later day' in refused(mcp.call('pause_sending', until='2020-01-01'))
+        assert ok(mcp.call('pause_sending', until=None))['paused_until'] is None
+        assert Company.load().send_paused_until is None
+
+    def test_pause_sending_is_for_admins(self):
+        from apps.accounts.factories import UserFactory
+        from apps.mcp.lead_tools import pause_sending
+        from apps.mcp.tools import ToolError
+
+        with pytest.raises(ToolError, match='Only an admin'):
+            pause_sending(None, UserFactory(), None)

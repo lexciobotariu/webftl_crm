@@ -656,3 +656,80 @@ def test_migration_pins_leads_with_emails_and_frees_new_drafts(admin, mailbox):
 ])
 def test_unsubscribe_reply(body, unsubscribe):
     assert outbox._is_unsubscribe_reply(body) is unsubscribe
+
+
+def _weekday_ahead(days=7):
+    """A Tuesday at least ``days`` from today, 10:00 in London (inside the default window)."""
+    day = datetime.date.today() + datetime.timedelta(days=days)
+    day += datetime.timedelta(days=(1 - day.weekday()) % 7)
+    return datetime.datetime.combine(day, datetime.time(10), tzinfo=LONDON)
+
+
+class TestHolding:
+    """Pause until (Settings > Sending) and Send after on one email: holidays, follow-ups, out of office."""
+
+    def test_send_after_holds_one_email_until_its_day(self, gmail, lead, mailbox, admin):
+        later = _weekday_ahead()
+        held = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin, send_after=later.date())
+        other = outbox.queue(outbox.create_draft(LeadFactory(email='a@other.co.uk'), subject='Hi', body='x'), user=admin)
+        assert outbox.send_queue(later - datetime.timedelta(days=1)) == 1
+        held.refresh_from_db()
+        other.refresh_from_db()
+        assert held.state == ClientMessage.QUEUED and other.state == ClientMessage.SENT
+        Mailbox.objects.update(next_send_at=None)
+        assert outbox.send_queue(later) == 1
+        held.refresh_from_db()
+        assert held.state == ClientMessage.SENT
+
+    def test_send_after_changes_and_clears_and_refuses_the_past(self, lead, mailbox, admin):
+        day = _weekday_ahead().date()
+        message = outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        assert outbox.queue(message, user=admin, send_after=day).send_after == day
+        # Move to front keeps the day.
+        assert outbox.queue(message, user=admin, first=True).send_after == day
+        assert outbox.queue(message, user=admin, send_after=None).send_after is None
+        with pytest.raises(ValidationError, match='today or a later day'):
+            outbox.queue(message, user=admin, send_after=datetime.date(2020, 1, 1))
+        outbox.queue(message, user=admin, send_after=day)
+        assert outbox.unqueue(message).send_after is None
+
+    def test_pause_until_holds_the_whole_queue(self, gmail, lead, mailbox, admin):
+        resume = _weekday_ahead()
+        company = Company.load()
+        company.send_paused_until = resume.date()
+        company.save()
+        outbox.queue(outbox.create_draft(lead, subject='Hi', body='Hello'), user=admin)
+        before = resume - datetime.timedelta(days=1)
+        assert not outbox.in_window(company, before) and outbox.is_paused(company, before)
+        assert outbox.send_queue(before) == 0
+        assert outbox.next_window_start(company, before) == resume.replace(hour=9)
+        assert outbox.send_queue(resume) == 1
+
+    def test_lead_page_queue_with_a_day_and_reschedule(self, client, gmail, lead, mailbox, admin):
+        client.force_login(admin)
+        day = _weekday_ahead().date()
+        draft = outbox.create_draft(lead, subject='Hi', body='Hello')
+        url = reverse('lead_email_action', args=[lead.pk, draft.pk, 'queue'])
+        assert client.post(url, {'send_after': day.isoformat()}).status_code in (200, 204)
+        draft.refresh_from_db()
+        assert draft.state == ClientMessage.QUEUED and draft.send_after == day
+        client.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'first']))
+        draft.refresh_from_db()
+        assert draft.send_first and draft.send_after == day
+        client.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'schedule']), {'send_after': ''})
+        draft.refresh_from_db()
+        assert draft.send_after is None
+        bad = client.post(reverse('lead_email_action', args=[lead.pk, draft.pk, 'schedule']), {'send_after': 'soon'})
+        assert bad.status_code == 400
+        page = client.get(reverse('lead_email_open', args=[lead.pk, draft.pk]))
+        assert b'Send after' in page.content
+
+    def test_settings_sending_pause_until(self, client, admin):
+        client.force_login(admin)
+        day = _weekday_ahead().date()
+        data = {'days': ['0', '1', '2', '3', '4'], 'send_start': '09:00', 'send_end': '17:00',
+                'send_timezone': 'Europe/London', 'daily_send_limit': 20, 'send_gap_min': 1, 'send_gap_max': 3,
+                'email_footer': '', 'send_paused_until': day.isoformat()}
+        assert client.post(reverse('settings_sending'), data).status_code == 302
+        assert Company.load().send_paused_until == day
+        assert b'Paused until' in client.get(reverse('settings_sending')).content

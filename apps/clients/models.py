@@ -146,6 +146,8 @@ class ClientMessage(models.Model):
     message_id_header = models.CharField(max_length=255, blank=True)
     queued_at = models.DateTimeField(null=True, blank=True)
     send_first = models.BooleanField(default=False, db_default=False)
+    # A queued email waits until this day (in the Settings > Sending time zone): follow-ups, out of office.
+    send_after = models.DateField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     # Received emails: when someone opened the lead after it came, and what kind it is.
     read_at = models.DateTimeField(null=True, blank=True)
